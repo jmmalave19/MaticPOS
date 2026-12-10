@@ -7,15 +7,19 @@ export type PaymentMethod =
   | 'pago_movil'
   | 'biopago'
   | 'transferencia'
+  | 'cashea'
+  | 'credito'
   | 'otro';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   efectivo: 'Efectivo (Bs.)',
-  divisa: 'Divisa ($)',
+  divisa: 'Divisa ($ USD)',
   tarjeta: 'Tarjeta / Punto de Venta',
   pago_movil: 'Pago Móvil',
   biopago: 'BioPago',
   transferencia: 'Transferencia Bancaria',
+  cashea: 'Cashea',
+  credito: 'Crédito (Cuenta Corriente)',
   otro: 'Otro Método',
 };
 
@@ -65,8 +69,24 @@ export interface Sale {
   amountTenderedInCurrency: number;
   changeGivenInCurrency: number;
 
+  // Customer tracking
+  customerId?: string;
   customerName?: string;
   customerDoc?: string;
+  customerPhone?: string;
+
+  // Cashea details if applicable
+  casheaInitialBs?: number;
+  casheaInitialUsd?: number;
+  casheaInstallments?: number;
+
+  // Credit sale flag & down payment details
+  isCreditSale?: boolean;
+  creditDownPaymentBs?: number;
+  creditDownPaymentUsd?: number;
+  creditDownPaymentMethod?: PaymentMethod;
+  creditDownPaymentRef?: string;
+
   notes?: string;
   timestamp: string; // ISO string
 }

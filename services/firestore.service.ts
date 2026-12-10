@@ -4,15 +4,15 @@ import {
   setDoc,
   deleteDoc,
   onSnapshot,
-  getDocs,
-  getDoc,
-  serverTimestamp,
+  query,
+  limit,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { Product } from '../models/product.model';
 import { Sale } from '../models/sale.model';
 import { WorkDaySession } from '../models/session.model';
-import { AppSettings, DEFAULT_APP_SETTINGS } from '../models/settings.model';
+import { AppSettings } from '../models/settings.model';
+import { Customer } from '../models/customer.model';
 import { StorageService } from './storage.service';
 
 /**
@@ -40,71 +40,98 @@ function cleanForFirestore<T>(data: T): T {
   return data;
 }
 
+function isPermissionError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = String((err as { code: unknown }).code);
+    return code.includes('permission-denied') || code.includes('unauthenticated');
+  }
+  return false;
+}
+
+function processSnapshotError(error: unknown, path: string, onError?: (err: Error) => void) {
+  if (onError && error instanceof Error) onError(error);
+  if (isPermissionError(error)) {
+    handleFirestoreError(error, OperationType.GET, path);
+  } else {
+    console.warn(`[Firestore offline fallback] ${path}:`, error);
+  }
+}
+
 export class FirestoreService {
-  // --- PRODUCTS ---
+  // --- PRODUCTS (scoped to stores/{storeId}/products) ---
   static subscribeToProducts(
-    onData: (products: Product[]) => void,
+    storeId: string,
+    onData: (products: Product[], pendingWriteIds?: string[], fromCache?: boolean) => void,
     onError?: (err: Error) => void
   ) {
-    const colPath = 'products';
+    if (!storeId || !auth.currentUser) return () => {};
+    const colPath = `stores/${storeId}/products`;
     try {
-      const colRef = collection(db, colPath);
+      const q = query(collection(db, 'stores', storeId, 'products'), limit(500));
       return onSnapshot(
-        colRef,
+        q,
+        { includeMetadataChanges: true },
         (snapshot) => {
           const list: Product[] = [];
+          const pendingWriteIds: string[] = [];
           const seen = new Set<string>();
           snapshot.forEach((docSnap) => {
             const p = docSnap.data() as Product;
             if (p && p.id && !seen.has(p.id)) {
               seen.add(p.id);
               list.push(p);
+              if (docSnap.metadata.hasPendingWrites) {
+                pendingWriteIds.push(p.id);
+              }
             }
           });
-          // Cache in local storage for instant offline availability
-          StorageService.saveProducts(list);
-          onData(list);
+          StorageService.saveProducts(list, storeId);
+          onData(list, pendingWriteIds, snapshot.metadata.fromCache);
         },
         (error) => {
-          if (onError) onError(error);
-          handleFirestoreError(error, OperationType.GET, colPath);
+          processSnapshotError(error, colPath, onError);
         }
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, colPath);
+      processSnapshotError(error, colPath, onError);
+      return () => {};
     }
   }
 
-  static async saveProduct(product: Product): Promise<void> {
-    const docPath = `products/${product.id}`;
+  static async saveProduct(storeId: string, product: Product): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/products/${product.id}`;
     try {
-      const docRef = doc(db, 'products', product.id);
+      const docRef = doc(db, 'stores', storeId, 'products', product.id);
       await setDoc(docRef, cleanForFirestore(product), { merge: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
     }
   }
 
-  static async deleteProduct(productId: string): Promise<void> {
-    const docPath = `products/${productId}`;
+  static async deleteProduct(storeId: string, productId: string): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/products/${productId}`;
     try {
-      const docRef = doc(db, 'products', productId);
+      const docRef = doc(db, 'stores', storeId, 'products', productId);
       await deleteDoc(docRef);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, docPath);
     }
   }
 
-  // --- SALES ---
+  // --- SALES (scoped to stores/{storeId}/sales) ---
   static subscribeToSales(
+    storeId: string,
     onData: (sales: Sale[]) => void,
     onError?: (err: Error) => void
   ) {
-    const colPath = 'sales';
+    if (!storeId || !auth.currentUser) return () => {};
+    const colPath = `stores/${storeId}/sales`;
     try {
-      const colRef = collection(db, colPath);
+      const q = query(collection(db, 'stores', storeId, 'sales'), limit(500));
       return onSnapshot(
-        colRef,
+        q,
         (snapshot) => {
           const list: Sale[] = [];
           const seen = new Set<string>();
@@ -115,51 +142,54 @@ export class FirestoreService {
               list.push(s);
             }
           });
-          // Sort newest first
           list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-          StorageService.saveSales(list);
+          StorageService.saveSales(list, storeId);
           onData(list);
         },
         (error) => {
-          if (onError) onError(error);
-          handleFirestoreError(error, OperationType.GET, colPath);
+          processSnapshotError(error, colPath, onError);
         }
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, colPath);
+      processSnapshotError(error, colPath, onError);
+      return () => {};
     }
   }
 
-  static async saveSale(sale: Sale): Promise<void> {
-    const docPath = `sales/${sale.id}`;
+  static async saveSale(storeId: string, sale: Sale): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/sales/${sale.id}`;
     try {
-      const docRef = doc(db, 'sales', sale.id);
+      const docRef = doc(db, 'stores', storeId, 'sales', sale.id);
       await setDoc(docRef, cleanForFirestore(sale));
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
     }
   }
 
-  static async deleteSale(saleId: string): Promise<void> {
-    const docPath = `sales/${saleId}`;
+  static async deleteSale(storeId: string, saleId: string): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/sales/${saleId}`;
     try {
-      const docRef = doc(db, 'sales', saleId);
+      const docRef = doc(db, 'stores', storeId, 'sales', saleId);
       await deleteDoc(docRef);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, docPath);
     }
   }
 
-  // --- SESSIONS ---
+  // --- SESSIONS (scoped to stores/{storeId}/sessions) ---
   static subscribeToSessions(
+    storeId: string,
     onData: (sessions: WorkDaySession[]) => void,
     onError?: (err: Error) => void
   ) {
-    const colPath = 'sessions';
+    if (!storeId || !auth.currentUser) return () => {};
+    const colPath = `stores/${storeId}/sessions`;
     try {
-      const colRef = collection(db, colPath);
+      const q = query(collection(db, 'stores', storeId, 'sessions'), limit(200));
       return onSnapshot(
-        colRef,
+        q,
         (snapshot) => {
           const list: WorkDaySession[] = [];
           const seen = new Set<string>();
@@ -171,61 +201,111 @@ export class FirestoreService {
             }
           });
           list.sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime());
-          StorageService.saveSessions(list);
+          StorageService.saveSessions(list, storeId);
           onData(list);
         },
         (error) => {
-          if (onError) onError(error);
-          handleFirestoreError(error, OperationType.GET, colPath);
+          processSnapshotError(error, colPath, onError);
         }
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, colPath);
+      processSnapshotError(error, colPath, onError);
+      return () => {};
     }
   }
 
-  static async saveSession(session: WorkDaySession): Promise<void> {
-    const docPath = `sessions/${session.id}`;
+  static async saveSession(storeId: string, session: WorkDaySession): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/sessions/${session.id}`;
     try {
-      const docRef = doc(db, 'sessions', session.id);
+      const docRef = doc(db, 'stores', storeId, 'sessions', session.id);
       await setDoc(docRef, cleanForFirestore(session), { merge: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
     }
   }
 
-  // --- SETTINGS ---
+  // --- SETTINGS (scoped to stores/{storeId}/settings/app_settings) ---
   static subscribeToSettings(
+    storeId: string,
     onData: (settings: AppSettings) => void,
     onError?: (err: Error) => void
   ) {
-    const docPath = 'settings/app_settings';
+    if (!storeId || !auth.currentUser) return () => {};
+    const docPath = `stores/${storeId}/settings/app_settings`;
     try {
-      const docRef = doc(db, 'settings', 'app_settings');
+      const docRef = doc(db, 'stores', storeId, 'settings', 'app_settings');
       return onSnapshot(
         docRef,
         (snapshot) => {
           if (snapshot.exists()) {
             const data = snapshot.data() as AppSettings;
-            StorageService.saveSettings(data);
+            StorageService.saveSettings(data, storeId);
             onData(data);
           }
         },
         (error) => {
-          if (onError) onError(error);
-          handleFirestoreError(error, OperationType.GET, docPath);
+          processSnapshotError(error, docPath, onError);
         }
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, docPath);
+      processSnapshotError(error, docPath, onError);
+      return () => {};
     }
   }
 
-  static async saveSettings(settings: AppSettings): Promise<void> {
-    const docPath = 'settings/app_settings';
+  static async saveSettings(storeId: string, settings: AppSettings): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/settings/app_settings`;
     try {
-      const docRef = doc(db, 'settings', 'app_settings');
+      const docRef = doc(db, 'stores', storeId, 'settings', 'app_settings');
       await setDoc(docRef, cleanForFirestore(settings), { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, docPath);
+    }
+  }
+
+  // --- CUSTOMERS (scoped to stores/{storeId}/customers) ---
+  static subscribeToCustomers(
+    storeId: string,
+    onData: (customers: Customer[]) => void,
+    onError?: (err: Error) => void
+  ) {
+    if (!storeId || !auth.currentUser) return () => {};
+    const colPath = `stores/${storeId}/customers`;
+    try {
+      const q = query(collection(db, 'stores', storeId, 'customers'), limit(500));
+      return onSnapshot(
+        q,
+        (snapshot) => {
+          const list: Customer[] = [];
+          const seen = new Set<string>();
+          snapshot.forEach((docSnap) => {
+            const c = docSnap.data() as Customer;
+            if (c && c.id && !seen.has(c.id)) {
+              seen.add(c.id);
+              list.push(c);
+            }
+          });
+          StorageService.saveCustomers(list, storeId);
+          onData(list);
+        },
+        (error) => {
+          processSnapshotError(error, colPath, onError);
+        }
+      );
+    } catch (error) {
+      processSnapshotError(error, colPath, onError);
+      return () => {};
+    }
+  }
+
+  static async saveCustomer(storeId: string, customer: Customer): Promise<void> {
+    if (!storeId || !auth.currentUser) return;
+    const docPath = `stores/${storeId}/customers/${customer.id}`;
+    try {
+      const docRef = doc(db, 'stores', storeId, 'customers', customer.id);
+      await setDoc(docRef, cleanForFirestore(customer), { merge: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
     }

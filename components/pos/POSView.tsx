@@ -4,10 +4,13 @@ import React, { useState } from 'react';
 import { Product } from '../../models/product.model';
 import { Currency } from '../../models/currency.model';
 import { CartItem, PaymentMethod, Sale } from '../../models/sale.model';
+import { Customer } from '../../models/customer.model';
+import { AppSettings } from '../../models/settings.model';
 import { CheckoutModal } from './CheckoutModal';
 import { ReceiptModal } from './ReceiptModal';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { useToast } from '../ui/ToastContext';
+import { CartItemCard } from './CartItemCard';
 import {
   Barcode,
   Plus,
@@ -39,8 +42,18 @@ interface POSViewProps {
     paymentCurrency: Currency;
     paymentMethod: PaymentMethod;
     amountTenderedInCurrency: number;
+    customerId?: string;
     customerName?: string;
     customerDoc?: string;
+    customerPhone?: string;
+    casheaInitialBs?: number;
+    casheaInitialUsd?: number;
+    casheaInstallments?: number;
+    isCreditSale?: boolean;
+    creditDownPaymentBs?: number;
+    creditDownPaymentUsd?: number;
+    creditDownPaymentMethod?: PaymentMethod;
+    creditDownPaymentRef?: string;
     notes?: string;
   }) => { success: boolean; sale?: Sale; error?: string };
   lastCompletedSale: Sale | null;
@@ -55,8 +68,21 @@ interface POSViewProps {
   onNavigateToInventory: () => void;
   onNavigateToAddProduct: () => void;
   isDayOpen: boolean;
+  hasSessionClosedToday?: boolean;
   onStartDayClick: () => void;
   exchangeRateUsdToBs: number;
+  customers?: Customer[];
+  onSaveCustomer?: (data: {
+    docId: string;
+    name: string;
+    phone?: string;
+    address?: string;
+    email?: string;
+    creditBalanceBs?: number;
+    creditBalanceUsd?: number;
+    notes?: string;
+  }) => Customer;
+  settings?: AppSettings;
   searchTerm?: string;
   onSearchChange?: (term: string) => void;
 }
@@ -85,8 +111,12 @@ export function POSView({
   formatBs,
   formatUsd,
   isDayOpen,
+  hasSessionClosedToday = false,
   onStartDayClick,
   exchangeRateUsdToBs,
+  customers = [],
+  onSaveCustomer,
+  settings,
 }: POSViewProps) {
   const { error: toastError, info } = useToast();
 
@@ -107,31 +137,47 @@ export function POSView({
   };
 
   return (
-    <div className={`flex flex-col gap-4 min-h-[calc(100vh-120px)] max-w-5xl mx-auto ${cart.length > 0 ? 'pb-48 sm:pb-44' : 'pb-24'}`}>
+    <div className={`flex flex-col gap-4 min-h-[calc(100vh-120px)] max-w-5xl mx-auto ${cart.length > 0 ? 'pb-64 sm:pb-60' : 'pb-24'}`}>
       {/* Alerta de jornada si el día no está iniciado */}
       {!isDayOpen && (
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <div>
-              <span className="text-xs font-bold text-amber-900 block leading-tight">
-                Jornada de hoy no iniciada
-              </span>
-              <span className="text-[11px] text-amber-700 block mt-0.5">
-                Inicia el día para registrar las ventas en el reporte diario.
-              </span>
+        hasSessionClosedToday ? (
+          <div className="p-3 bg-slate-100 border border-slate-200 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 text-slate-600 shrink-0" />
+              <div>
+                <span className="text-xs font-bold text-slate-900 block leading-tight">
+                  Jornada de hoy finalizada
+                </span>
+                <span className="text-[11px] text-slate-600 block mt-0.5">
+                  Solo se permite un inicio de jornada por día. Podrás abrir una nueva jornada mañana.
+                </span>
+              </div>
             </div>
           </div>
+        ) : (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <div>
+                <span className="text-xs font-bold text-amber-900 block leading-tight">
+                  Jornada de hoy no iniciada
+                </span>
+                <span className="text-[11px] text-amber-700 block mt-0.5">
+                  Inicia el día para registrar las ventas en el reporte diario.
+                </span>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={onStartDayClick}
-            className="px-3 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-xl transition-colors shrink-0 shadow-2xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <Sun className="w-3.5 h-3.5 text-white" />
-            <span>Iniciar Día</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={onStartDayClick}
+              className="px-3 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-xl transition-colors shrink-0 shadow-2xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sun className="w-3.5 h-3.5 text-white" />
+              <span>Iniciar Día</span>
+            </button>
+          </div>
+        )
       )}
 
       {/* Contenedor Principal: Lista minimalista de productos en la venta */}
@@ -171,97 +217,29 @@ export function POSView({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 overflow-y-auto">
-            {cart.map((item) => {
-              const itemBs = item.product.priceBs || item.product.sellingPrice;
-              const totalItemBs = itemBs * item.quantity;
-              const itemUsd = item.product.priceUsd || (exchangeRateUsdToBs > 0 ? itemBs / exchangeRateUsdToBs : 0);
-              const totalItemUsd = itemUsd * item.quantity;
-              const code = item.product.barcode || (item.product as { code?: string }).code;
-
-              return (
-                <div
-                  key={item.product.id}
-                  className="px-4 py-2.5 sm:py-3 hover:bg-slate-50/60 transition-colors flex items-center justify-between gap-3 text-xs"
-                >
-                  {/* Información minimalista del producto: Código y Nombre */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      {code && (
-                        <span className="font-mono text-[10px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
-                          {code}
-                        </span>
-                      )}
-                      <h4 className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-                        {item.product.name}
-                      </h4>
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2">
-                      <span>{formatBs(itemBs)} c/u</span>
-                      {itemUsd > 0 && <span>({formatUsd(itemUsd)})</span>}
-                    </div>
-                  </div>
-
-                  {/* Controles de cantidad compactos */}
-                  <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateQuantity(item.product.id, item.quantity - 1)}
-                      className="w-6 h-6 flex items-center justify-center hover:bg-white text-slate-700 rounded transition-colors cursor-pointer"
-                      title="Restar 1"
-                    >
-                      <Minus className="w-3 h-3 text-slate-700" />
-                    </button>
-
-                    <span className="w-7 text-center font-bold text-slate-900 text-xs">
-                      {item.quantity}
-                    </span>
-
-                    <button
-                      type="button"
-                      disabled={item.quantity >= item.product.stock}
-                      onClick={() => {
-                        const res = onAddToCart(item.product, 1);
-                        if (!res.success && res.message) toastError(res.message);
-                      }}
-                      className="w-6 h-6 flex items-center justify-center hover:bg-white disabled:opacity-40 text-slate-700 rounded transition-colors cursor-pointer"
-                      title="Sumar 1"
-                    >
-                      <Plus className="w-3 h-3 text-slate-700" />
-                    </button>
-                  </div>
-
-                  {/* Subtotal del item */}
-                  <div className="text-right min-w-[75px] sm:min-w-[90px] shrink-0">
-                    <span className="text-xs sm:text-sm font-bold text-slate-900 block leading-tight">
-                      {formatBs(totalItemBs)}
-                    </span>
-                    <span className="text-[10px] sm:text-[11px] text-slate-400 block">
-                      {formatUsd(totalItemUsd)}
-                    </span>
-                  </div>
-
-                  {/* Eliminar producto */}
-                  <button
-                    type="button"
-                    onClick={() => onRemoveFromCart(item.product.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
-                    title="Eliminar de la venta"
-                  >
-                    <Trash2 className="w-4 h-4 text-slate-500 hover:text-rose-600" />
-                  </button>
-                </div>
-              );
-            })}
+          <div className="p-3 sm:p-4 space-y-2.5 overflow-y-auto">
+            {cart.map((item) => (
+              <CartItemCard
+                key={item.product.id}
+                item={item}
+                formatBs={formatBs}
+                formatUsd={formatUsd}
+                exchangeRateUsdToBs={exchangeRateUsdToBs}
+                onUpdateQuantity={onUpdateQuantity}
+                onAddToCart={onAddToCart}
+                onRemoveFromCart={onRemoveFromCart}
+                onStockError={(msg) => toastError(msg)}
+              />
+            ))}
           </div>
         )}
       </div>
 
-      {/* Tarjeta fija en pantalla con los totales y el botón de cobrar */}
+      {/* Tarjeta fija en pantalla con los totales y el botón de cobrar (Ubicada por encima de la barra de navegación: bottom-[96px]) */}
       {cart.length > 0 && (
-        <div className="fixed bottom-14 left-0 right-0 z-30 px-3 pb-2 pt-1 pointer-events-none">
+        <div className="fixed bottom-[96px] sm:bottom-[96px] left-0 right-0 z-30 px-3 pb-1 pointer-events-none">
           <div className="max-w-5xl mx-auto pointer-events-auto">
-            <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xl p-3.5 sm:p-4 space-y-3">
+            <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-3.5 sm:p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 {/* Desglose de totales y descuento */}
                 <div className="space-y-1 text-xs">
@@ -331,6 +309,12 @@ export function POSView({
         baseCurrency={baseCurrency}
         activeDisplayCurrency={activeDisplayCurrency}
         formatAmount={formatAmount}
+        formatBs={formatBs}
+        formatUsd={formatUsd}
+        exchangeRateUsdToBs={exchangeRateUsdToBs}
+        customers={customers}
+        onSaveCustomer={onSaveCustomer || (() => ({} as Customer))}
+        settings={settings}
         onConfirmSale={onCompleteSale}
       />
 

@@ -5,8 +5,10 @@ import { InventoryView } from '../../components/inventory/InventoryView';
 export function InventoryRoute() {
   const navigate = useNavigate();
   const {
+    storeCtrl,
     inventoryCtrl,
     globalSearchTerm,
+    globalSearchBy,
     setProductToEdit,
     handleStartEditProduct,
   } = useAppContext();
@@ -21,8 +23,12 @@ export function InventoryRoute() {
         navigate('/agregar-producto');
       }}
       searchTerm={globalSearchTerm}
+      searchBy={globalSearchBy}
       adjustments={inventoryCtrl.adjustments}
-      onAdjustStock={inventoryCtrl.adjustStock}
+      onAdjustStock={storeCtrl.canAdjustInventory ? inventoryCtrl.adjustStock : undefined}
+      canManageProducts={storeCtrl.canManageProducts}
+      canAdjustStock={storeCtrl.canAdjustInventory}
+      canDeleteProduct={storeCtrl.canManageProducts}
     />
   );
 }

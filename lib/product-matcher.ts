@@ -87,13 +87,28 @@ export function matchesProductCode(product: Product, queryCode: string): boolean
   return false;
 }
 
+export type ProductSearchBy = 'name' | 'code';
+
 /**
- * Determina si un producto coincide con un término de búsqueda (nombre, código de barras o id)
+ * Determina si un producto coincide con un término de búsqueda según el criterio (nombre, código o ambos)
  */
-export function searchMatchesProduct(product: Product, query: string): boolean {
+export function searchMatchesProduct(
+  product: Product,
+  query: string,
+  searchBy?: ProductSearchBy
+): boolean {
   if (!product || !query) return false;
   const q = normalizeProductCode(query);
   if (!q) return false;
+
+  if (searchBy === 'name') {
+    const name = String(product.name || '').toLowerCase();
+    return name.includes(q);
+  }
+
+  if (searchBy === 'code') {
+    return matchesProductCode(product, q);
+  }
 
   const name = String(product.name || '').toLowerCase();
   if (name.includes(q)) return true;
@@ -104,42 +119,52 @@ export function searchMatchesProduct(product: Product, query: string): boolean {
 /**
  * Busca el producto que mejor coincide con un código o término
  */
-export function findBestProductMatch(products: Product[], query: string): Product | undefined {
+export function findBestProductMatch(
+  products: Product[],
+  query: string,
+  searchBy?: ProductSearchBy
+): Product | undefined {
   if (!products || products.length === 0 || !query) return undefined;
   const q = normalizeProductCode(query);
   if (!q) return undefined;
 
-  // 1. Coincidencia exacta por código de barras primario
-  const exactBarcode = products.find((p) => normalizeProductCode(p.barcode) === q);
-  if (exactBarcode) return exactBarcode;
+  if (searchBy !== 'name') {
+    // 1. Coincidencia exacta por código de barras primario
+    const exactBarcode = products.find((p) => normalizeProductCode(p.barcode) === q);
+    if (exactBarcode) return exactBarcode;
 
-  // 2. Coincidencia exacta por código alternativo o ID
-  const exactAlt = products.find((p) => {
-    const altCode = normalizeProductCode((p as { code?: string }).code);
-    const altCodigo = normalizeProductCode((p as { codigo?: string }).codigo);
-    const id = normalizeProductCode(p.id);
-    return altCode === q || altCodigo === q || id === q;
-  });
-  if (exactAlt) return exactAlt;
-
-  // 3. Coincidencia numérica sin ceros iniciales
-  const qNoZeros = q.replace(/^0+/, '');
-  if (qNoZeros) {
-    const noZerosMatch = products.find((p) => {
-      const b = normalizeProductCode(p.barcode).replace(/^0+/, '');
-      return b && b === qNoZeros;
+    // 2. Coincidencia exacta por código alternativo o ID
+    const exactAlt = products.find((p) => {
+      const altCode = normalizeProductCode((p as { code?: string }).code);
+      const altCodigo = normalizeProductCode((p as { codigo?: string }).codigo);
+      const id = normalizeProductCode(p.id);
+      return altCode === q || altCodigo === q || id === q;
     });
-    if (noZerosMatch) return noZerosMatch;
-  }
+    if (exactAlt) return exactAlt;
 
-  // 4. Coincidencia parcial por código de barras (al menos 3 dígitos)
-  if (q.length >= 3) {
-    const partialCode = products.find((p) => {
-      const b = normalizeProductCode(p.barcode);
-      const c = normalizeProductCode((p as { code?: string }).code);
-      return (b && (b.includes(q) || q.includes(b))) || (c && (c.includes(q) || q.includes(c)));
-    });
-    if (partialCode) return partialCode;
+    // 3. Coincidencia numérica sin ceros iniciales
+    const qNoZeros = q.replace(/^0+/, '');
+    if (qNoZeros) {
+      const noZerosMatch = products.find((p) => {
+        const b = normalizeProductCode(p.barcode).replace(/^0+/, '');
+        return b && b === qNoZeros;
+      });
+      if (noZerosMatch) return noZerosMatch;
+    }
+
+    // 4. Coincidencia parcial por código de barras (al menos 3 dígitos)
+    if (q.length >= 3) {
+      const partialCode = products.find((p) => {
+        const b = normalizeProductCode(p.barcode);
+        const c = normalizeProductCode((p as { code?: string }).code);
+        return (b && (b.includes(q) || q.includes(b))) || (c && (c.includes(q) || q.includes(c)));
+      });
+      if (partialCode) return partialCode;
+    }
+
+    if (searchBy === 'code') {
+      return undefined;
+    }
   }
 
   // 5. Coincidencia exacta por nombre

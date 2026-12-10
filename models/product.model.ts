@@ -13,6 +13,11 @@ export interface Product {
   stock: number; // Unidades disponibles
   minStockAlert: number; // Umbral de alerta
   allowSellWithoutStock?: boolean; // Permitir vender aun sin existencias en POS
+  pricingMethod?: 'manual' | 'percentage'; // Método de fijación de precio (manual o porcentual)
+  profitMarginPercent?: number; // Margen de ganancia porcentual fijado (si aplica)
+  appliesIva?: boolean; // Si el producto está sujeto a IVA (true = Gravable, false = Exento)
+  ivaRate?: number; // Porcentaje de IVA aplicable (ej. 16, o 0 si exento)
+  taxRateId?: string; // ID del impuesto configurado seleccionado (opcional)
   notes?: string;
   movements?: StockAdjustment[]; // Historial de movimientos propio del producto
   createdAt: string;

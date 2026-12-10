@@ -7,13 +7,14 @@ import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { ProductMovementsModal } from './ProductMovementsModal';
 import { StockAdjustModal } from './StockAdjustModal';
 import { useToast } from '../ui/ToastContext';
-import { searchMatchesProduct, getProductBarcode } from '../../lib/product-matcher';
+import { searchMatchesProduct, getProductBarcode, ProductSearchBy } from '../../lib/product-matcher';
 import { 
   Plus, 
   Edit3, 
   Trash2, 
   Layers,
   History,
+  PackagePlus,
 } from 'lucide-react';
 
 interface InventoryViewProps {
@@ -22,6 +23,7 @@ interface InventoryViewProps {
   onEditProduct?: (product: Product) => void;
   onNavigateToAddProduct: () => void;
   searchTerm?: string;
+  searchBy?: ProductSearchBy;
   adjustments?: StockAdjustment[];
   // Props opcionales para retrocompatibilidad
   categories?: string[];
@@ -43,6 +45,9 @@ interface InventoryViewProps {
   formatUsd?: (amount: number) => string;
   exchangeRateUsdToBs?: number;
   onSearchChange?: (val: string) => void;
+  canManageProducts?: boolean;
+  canAdjustStock?: boolean;
+  canDeleteProduct?: boolean;
 }
 
 export function InventoryView({
@@ -51,20 +56,27 @@ export function InventoryView({
   onEditProduct,
   onNavigateToAddProduct,
   searchTerm = '',
+  searchBy,
   adjustments = [],
   onAdjustStock,
+  canManageProducts,
+  canAdjustStock = true,
+  canDeleteProduct = true,
 }: InventoryViewProps) {
   const { success } = useToast();
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [inspectingMovementsProduct, setInspectingMovementsProduct] = useState<Product | null>(null);
   const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
 
+  const allowManageProducts = canManageProducts ?? canDeleteProduct ?? true;
+  const allowAdjustStock = canAdjustStock && !!onAdjustStock;
+
   // Lista de productos: si hay búsqueda activa en el header, filtra por coincidencia; de lo contrario muestra todos
   const displayProducts = useMemo(() => {
     const q = searchTerm.trim();
     if (!q) return products;
-    return products.filter((p) => searchMatchesProduct(p, q));
-  }, [products, searchTerm]);
+    return products.filter((p) => searchMatchesProduct(p, q, searchBy));
+  }, [products, searchTerm, searchBy]);
 
   const handleDeleteConfirm = () => {
     if (!deletingProductId) return;
@@ -107,14 +119,16 @@ export function InventoryView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onNavigateToAddProduct}
-          className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors shadow-2xs cursor-pointer select-none active:scale-[0.98]"
-        >
-          <Plus className="w-4 h-4 text-white" />
-          <span>Agregar Producto</span>
-        </button>
+        {allowManageProducts && (
+          <button
+            type="button"
+            onClick={onNavigateToAddProduct}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors shadow-2xs cursor-pointer select-none active:scale-[0.98]"
+          >
+            <Plus className="w-4 h-4 text-white" />
+            <span>Agregar Producto</span>
+          </button>
+        )}
       </div>
 
       {/* 2. Lista de productos: código, nombre y controles nada más */}
@@ -127,16 +141,20 @@ export function InventoryView({
             Inventario Vacío
           </h2>
           <p className="text-xs text-slate-500 mb-5 leading-relaxed">
-            Aún no has registrado ningún producto. Usa el botón «Agregar Producto» para comenzar.
+            {allowManageProducts
+              ? 'Aún no has registrado ningún producto. Usa el botón «Agregar Producto» para comenzar.'
+              : 'Aún no hay productos registrados en este comercio.'}
           </p>
-          <button
-            type="button"
-            onClick={onNavigateToAddProduct}
-            className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors shadow-2xs cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-white" />
-            <span>Agregar Primer Producto</span>
-          </button>
+          {allowManageProducts && (
+            <button
+              type="button"
+              onClick={onNavigateToAddProduct}
+              className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors shadow-2xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-white" />
+              <span>Agregar Primer Producto</span>
+            </button>
+          )}
         </div>
       ) : displayProducts.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 flex flex-col items-center justify-center text-center my-4 shadow-2xs">
@@ -154,7 +172,7 @@ export function InventoryView({
                   <tr>
                     <th className="px-5 py-3 w-44">Código</th>
                     <th className="px-5 py-3">Nombre</th>
-                    <th className="px-5 py-3 text-right w-36">Controles</th>
+                    <th className="px-5 py-3 text-right w-44">Controles</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -180,22 +198,36 @@ export function InventoryView({
                             >
                               <History className="w-4 h-4 text-slate-700" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEditClick(p)}
-                              title="Editar producto"
-                              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4 text-slate-700" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingProductId(p.id)}
-                              title="Eliminar producto"
-                              className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4 text-slate-700" />
-                            </button>
+                            {allowAdjustStock && (
+                              <button
+                                type="button"
+                                onClick={() => setAdjustingProduct(p)}
+                                title="Ajustar inventario"
+                                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <PackagePlus className="w-4 h-4 text-slate-700" />
+                              </button>
+                            )}
+                            {allowManageProducts && (
+                              <button
+                                type="button"
+                                onClick={() => handleEditClick(p)}
+                                title="Editar producto"
+                                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="w-4 h-4 text-slate-700" />
+                              </button>
+                            )}
+                            {allowManageProducts && (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingProductId(p.id)}
+                                title="Eliminar producto"
+                                className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4 text-slate-700" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -233,22 +265,36 @@ export function InventoryView({
                     >
                       <History className="w-4 h-4 text-slate-700" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleEditClick(p)}
-                      className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                      title="Editar"
-                    >
-                      <Edit3 className="w-4 h-4 text-slate-700" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeletingProductId(p.id)}
-                      className="p-2 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                      title="Eliminar"
-                    >
-                      <Trash2 className="w-4 h-4 text-slate-700" />
-                    </button>
+                    {allowAdjustStock && (
+                      <button
+                        type="button"
+                        onClick={() => setAdjustingProduct(p)}
+                        className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        title="Ajustar inventario"
+                      >
+                        <PackagePlus className="w-4 h-4 text-slate-700" />
+                      </button>
+                    )}
+                    {allowManageProducts && (
+                      <button
+                        type="button"
+                        onClick={() => handleEditClick(p)}
+                        className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        title="Editar"
+                      >
+                        <Edit3 className="w-4 h-4 text-slate-700" />
+                      </button>
+                    )}
+                    {allowManageProducts && (
+                      <button
+                        type="button"
+                        onClick={() => setDeletingProductId(p.id)}
+                        className="p-2 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        title="Eliminar"
+                      >
+                        <Trash2 className="w-4 h-4 text-slate-700" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -278,11 +324,11 @@ export function InventoryView({
             : null
         }
         allAdjustments={adjustments}
-        onOpenAdjustStock={(p) => setAdjustingProduct(p)}
+        onOpenAdjustStock={allowAdjustStock ? (p) => setAdjustingProduct(p) : undefined}
       />
 
       {/* Modal de Ajuste de Existencias */}
-      {onAdjustStock && (
+      {allowAdjustStock && (
         <StockAdjustModal
           isOpen={!!adjustingProduct}
           onClose={() => setAdjustingProduct(null)}

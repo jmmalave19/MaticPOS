@@ -55,11 +55,12 @@ export function usePWAInstall() {
   );
 
   useEffect(() => {
-    // Register service worker if available in browser
-    if ('serviceWorker' in navigator) {
+    // Only clean up stale dev service workers; production SW is managed by vite-plugin-pwa
+    if (import.meta.env.DEV && 'serviceWorker' in navigator) {
       navigator.serviceWorker
-        .register('/sw.js')
-        .catch((err) => console.warn('SW registration warning:', err));
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
     }
 
     const handleBeforeInstallPrompt = (e: Event) => {

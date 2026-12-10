@@ -116,18 +116,64 @@ export function ReceiptModal({
           <div className="text-[11px] space-y-1 text-slate-600">
             <div className="flex justify-between">
               <span>Método:</span>
-              <span className="font-semibold">{PAYMENT_METHOD_LABELS[sale.paymentMethod]}</span>
+              <span className="font-semibold">{PAYMENT_METHOD_LABELS[sale.paymentMethod] || sale.paymentMethod}</span>
             </div>
             {sale.paymentMethod === 'efectivo' && (
               <>
                 <div className="flex justify-between">
                   <span>Pagó con:</span>
-                  <span>{sale.currencySymbol} {sale.amountTenderedInCurrency.toLocaleString('es-ES')}</span>
+                  <span>{sale.currencySymbol} {sale.amountTenderedInCurrency.toLocaleString('es-ES', { minimumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between font-semibold text-slate-900">
                   <span>Vuelto:</span>
-                  <span>{sale.currencySymbol} {sale.changeGivenInCurrency.toLocaleString('es-ES')}</span>
+                  <span>{sale.currencySymbol} {sale.changeGivenInCurrency.toLocaleString('es-ES', { minimumFractionDigits: 2 })}</span>
                 </div>
+              </>
+            )}
+            {sale.paymentMethod === 'divisa' && (
+              <>
+                <div className="flex justify-between">
+                  <span>Pagó con ($ USD):</span>
+                  <span>$ {sale.amountTenderedInCurrency.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-slate-900">
+                  <span>Vuelto ($ USD):</span>
+                  <span>$ {sale.changeGivenInCurrency.toFixed(2)}</span>
+                </div>
+              </>
+            )}
+            {sale.paymentMethod === 'cashea' && sale.casheaInitialBs !== undefined && (
+              <>
+                <div className="flex justify-between font-semibold text-slate-900">
+                  <span>Inicial Cashea pagada:</span>
+                  <span>{baseCurrencyCode} {sale.casheaInitialBs.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-slate-500 text-[10px]">
+                  <span>Restante financiado:</span>
+                  <span>3 cuotas c/14 días</span>
+                </div>
+              </>
+            )}
+            {(sale.paymentMethod === 'credito' || sale.isCreditSale) && (
+              <>
+                <div className="flex justify-between text-amber-900 font-semibold bg-amber-50 p-1 rounded text-[10px]">
+                  <span>Venta a Crédito:</span>
+                  <span>Cuenta Corriente</span>
+                </div>
+                {sale.creditDownPaymentBs !== undefined && sale.creditDownPaymentBs > 0 && (
+                  <>
+                    <div className="flex justify-between text-emerald-800 font-semibold text-[10px]">
+                      <span>Abono ({PAYMENT_METHOD_LABELS[sale.creditDownPaymentMethod || 'efectivo']}):</span>
+                      <span>{baseCurrencyCode} {sale.creditDownPaymentBs.toFixed(2)}</span>
+                    </div>
+                    {sale.creditDownPaymentRef && (
+                      <div className="flex justify-between text-slate-500 text-[9px]">
+                        <span>Ref. Abono:</span>
+                        <span>{sale.creditDownPaymentRef}</span>
+                      </div>
+                    )}
+                  </>
+                )}
               </>
             )}
           </div>

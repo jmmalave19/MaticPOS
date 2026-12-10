@@ -8,19 +8,30 @@ import { AppSettings } from '../models/settings.model';
 import { StorageService } from '../services/storage.service';
 import { FirestoreService } from '../services/firestore.service';
 
-export function useReportsController(settings: AppSettings) {
-  const [sales, setSales] = useState<Sale[]>(() => StorageService.getSales());
+export function useReportsController(storeId: string | null, settings: AppSettings) {
+  const [sales, setSales] = useState<Sale[]>(() =>
+    storeId ? StorageService.getSales(storeId) : []
+  );
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>(() =>
-    StorageService.getAdjustments()
+    storeId ? StorageService.getAdjustments(storeId) : []
   );
   const [selectedDate, setSelectedDate] = useState<string>(() => {
     return new Date().toISOString().slice(0, 10);
   });
   const [isLoaded] = useState(true);
+  const [prevStoreId, setPrevStoreId] = useState<string | null>(storeId);
 
-  // Real-time Firestore sync
+  if (storeId !== prevStoreId) {
+    setPrevStoreId(storeId);
+    setSales(storeId ? StorageService.getSales(storeId) : []);
+    setAdjustments(storeId ? StorageService.getAdjustments(storeId) : []);
+  }
+
   useEffect(() => {
+    if (!storeId) return;
+
     const unsub = FirestoreService.subscribeToSales(
+      storeId,
       (remoteSales) => {
         setSales(remoteSales);
       },
@@ -31,32 +42,28 @@ export function useReportsController(settings: AppSettings) {
     return () => {
       if (unsub) unsub();
     };
-  }, []);
+  }, [storeId]);
 
   const loadSales = useCallback(() => {
-    const loadedSales = StorageService.getSales();
-    const loadedAdjustments = StorageService.getAdjustments();
-    setSales(loadedSales);
-    setAdjustments(loadedAdjustments);
-  }, []);
+    if (!storeId) return;
+    setSales(StorageService.getSales(storeId));
+    setAdjustments(StorageService.getAdjustments(storeId));
+  }, [storeId]);
 
-  // Filter sales for the selected date (YYYY-MM-DD)
   const dailySales = useMemo(() => {
     return sales.filter((s) => {
-      const saleDate = s.timestamp.slice(0, 10);
+      const saleDate = s?.timestamp ? s.timestamp.slice(0, 10) : '';
       return saleDate === selectedDate;
     });
   }, [sales, selectedDate]);
 
-  // Filter stock adjustments for the selected date (YYYY-MM-DD)
   const dailyAdjustments = useMemo(() => {
     return adjustments.filter((adj) => {
-      const adjDate = adj.timestamp.slice(0, 10);
+      const adjDate = adj?.timestamp ? adj.timestamp.slice(0, 10) : '';
       return adjDate === selectedDate;
     });
   }, [adjustments, selectedDate]);
 
-  // Calculate detailed daily summary with commission
   const dailySummary: DailyReportSummary = useMemo(() => {
     let totalRevenueBs = 0;
     let totalRevenueUsd = 0;
@@ -71,6 +78,8 @@ export function useReportsController(settings: AppSettings) {
       pago_movil: { count: 0, totalBs: 0, totalUsd: 0 },
       biopago: { count: 0, totalBs: 0, totalUsd: 0 },
       transferencia: { count: 0, totalBs: 0, totalUsd: 0 },
+      cashea: { count: 0, totalBs: 0, totalUsd: 0 },
+      credito: { count: 0, totalBs: 0, totalUsd: 0 },
       otro: { count: 0, totalBs: 0, totalUsd: 0 },
     };
 
@@ -80,7 +89,7 @@ export function useReportsController(settings: AppSettings) {
     >();
 
     for (const sale of dailySales) {
-      const sBs = sale.totalBs !== undefined ? sale.totalBs : sale.totalBase;
+      const sBs = sale.totalBs !== undefined ? sale.totalBs : (sale.totalBase || 0);
       const sUsd =
         sale.totalUsd !== undefined
           ? sale.totalUsd
@@ -91,46 +100,46 @@ export function useReportsController(settings: AppSettings) {
       totalRevenueBs += sBs;
       totalRevenueUsd += sUsd;
 
-      // Payment method breakdown
-      if (paymentCounts[sale.paymentMethod]) {
+      if (sale.paymentMethod && paymentCounts[sale.paymentMethod]) {
         paymentCounts[sale.paymentMethod].count += 1;
         paymentCounts[sale.paymentMethod].totalBs += sBs;
         paymentCounts[sale.paymentMethod].totalUsd += sUsd;
       }
 
-      // Products breakdown
-      for (const item of sale.items) {
-        totalItemsSold += item.quantity;
-        const itemCostBs = item.unitCostBs || item.unitCostBase || 0;
-        const itemCostUsd =
-          item.unitCostUsd ||
-          (settings.exchangeRateUsdToBs > 0
-            ? Number((itemCostBs / settings.exchangeRateUsdToBs).toFixed(2))
-            : 0);
+      if (Array.isArray(sale.items)) {
+        for (const item of sale.items) {
+          totalItemsSold += item.quantity;
+          const itemCostBs = item.unitCostBs || item.unitCostBase || 0;
+          const itemCostUsd =
+            item.unitCostUsd ||
+            (settings.exchangeRateUsdToBs > 0
+              ? Number((itemCostBs / settings.exchangeRateUsdToBs).toFixed(2))
+              : 0);
 
-        totalCostBs += itemCostBs * item.quantity;
-        totalCostUsd += itemCostUsd * item.quantity;
+          totalCostBs += itemCostBs * item.quantity;
+          totalCostUsd += itemCostUsd * item.quantity;
 
-        const itemRevBs = item.totalBs || item.totalBase || 0;
-        const itemRevUsd =
-          item.totalUsd ||
-          (settings.exchangeRateUsdToBs > 0
-            ? Number((itemRevBs / settings.exchangeRateUsdToBs).toFixed(2))
-            : 0);
+          const itemRevBs = item.totalBs || item.totalBase || 0;
+          const itemRevUsd =
+            item.totalUsd ||
+            (settings.exchangeRateUsdToBs > 0
+              ? Number((itemRevBs / settings.exchangeRateUsdToBs).toFixed(2))
+              : 0);
 
-        const existing = productSalesMap.get(item.productId);
-        if (existing) {
-          existing.quantity += item.quantity;
-          existing.revenueBs += itemRevBs;
-          existing.revenueUsd += itemRevUsd;
-        } else {
-          productSalesMap.set(item.productId, {
-            productId: item.productId,
-            name: item.name,
-            quantity: item.quantity,
-            revenueBs: itemRevBs,
-            revenueUsd: itemRevUsd,
-          });
+          const existing = productSalesMap.get(item.productId);
+          if (existing) {
+            existing.quantity += item.quantity;
+            existing.revenueBs += itemRevBs;
+            existing.revenueUsd += itemRevUsd;
+          } else {
+            productSalesMap.set(item.productId, {
+              productId: item.productId,
+              name: item.name,
+              quantity: item.quantity,
+              revenueBs: itemRevBs,
+              revenueUsd: itemRevUsd,
+            });
+          }
         }
       }
     }
@@ -140,7 +149,6 @@ export function useReportsController(settings: AppSettings) {
     const profitMarginPercent =
       totalRevenueBs > 0 ? Number(((grossProfitBs / totalRevenueBs) * 100).toFixed(1)) : 0;
 
-    // Commission calculation based on settings
     let commissionBs = 0;
     let commissionUsd = 0;
     const { commission } = settings;
@@ -155,7 +163,6 @@ export function useReportsController(settings: AppSettings) {
       }
     }
 
-    // Convert payment map to array with percentages
     const paymentMethodBreakdown = (Object.keys(paymentCounts) as PaymentMethod[])
       .map((method) => {
         const data = paymentCounts[method];
@@ -173,7 +180,6 @@ export function useReportsController(settings: AppSettings) {
       })
       .filter((item) => item.count > 0);
 
-    // Top products
     const topProducts = Array.from(productSalesMap.values())
       .sort((a, b) => b.quantity - a.quantity)
       .slice(0, 5)
@@ -208,20 +214,20 @@ export function useReportsController(settings: AppSettings) {
     };
   }, [dailySales, dailyAdjustments, selectedDate, settings]);
 
-  // Cancel/Refund a sale
   const cancelSale = useCallback(
     (
       saleId: string,
       onStockRestored?: (itemsToRestore: { productId: string; quantity: number }[]) => void
     ) => {
+      if (!storeId) return;
       const targetSale = sales.find((s) => s.id === saleId);
       if (!targetSale) return;
 
       const remainingSales = sales.filter((s) => s.id !== saleId);
       setSales(remainingSales);
-      StorageService.saveSales(remainingSales);
+      StorageService.saveSales(remainingSales, storeId);
 
-      FirestoreService.deleteSale(saleId).catch((err) => {
+      FirestoreService.deleteSale(storeId, saleId).catch((err) => {
         console.error('Error eliminando venta en Firestore', err);
       });
 
@@ -231,7 +237,7 @@ export function useReportsController(settings: AppSettings) {
         );
       }
     },
-    [sales]
+    [storeId, sales]
   );
 
   return {

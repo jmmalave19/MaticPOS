@@ -2,14 +2,19 @@
 
 import React, { useState, useId } from 'react';
 import { Product, ProductInput } from '../../models/product.model';
+import { IvaSettings, TaxRate, DEFAULT_TAX_RATES } from '../../models/settings.model';
 import { useToast } from '../ui/ToastContext';
 import { getProductBarcode, isExactProductCodeMatch } from '../../lib/product-matcher';
+import { BarcodeScannerModal } from '../scanner/BarcodeScannerModal';
+import { CustomSelect, CustomSelectOption } from '../ui/CustomSelect';
 import {
   Barcode,
   TrendingUp,
   DollarSign,
   ShieldAlert,
   Lock,
+  Receipt,
+  Calculator,
 } from 'lucide-react';
 
 interface AddProductViewProps {
@@ -24,6 +29,7 @@ interface AddProductViewProps {
   formatBs: (amount: number) => string;
   formatUsd: (amount: number) => string;
   initialBarcode?: string;
+  ivaSettings?: IvaSettings;
 }
 
 export function AddProductView({
@@ -37,9 +43,11 @@ export function AddProductView({
   formatBs,
   formatUsd,
   initialBarcode,
+  ivaSettings,
 }: AddProductViewProps) {
   const { success, error: toastError, info } = useToast();
   const allowSellWithoutStockId = useId();
+  const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
 
   // Buscar si el código inicial o el producto pasado coincide con un producto existente
   const initialMatchedProduct =
@@ -54,27 +62,73 @@ export function AddProductView({
   );
   const isEditing = !!activeEditingProduct;
 
+  const configuredTaxRates: TaxRate[] =
+    ivaSettings?.rates && ivaSettings.rates.length > 0
+      ? ivaSettings.rates
+      : DEFAULT_TAX_RATES;
+
+  const defaultIvaRate = ivaSettings?.defaultRatePercent ?? 16;
+
+  // Encontrar el impuesto configurado correspondiente al producto inicial
+  const findMatchingTax = (prod?: Product | null): TaxRate | undefined => {
+    if (prod?.taxRateId) {
+      const match = configuredTaxRates.find((t) => t.id === prod.taxRateId);
+      if (match) return match;
+    }
+    if (prod?.appliesIva === false) {
+      const exento = configuredTaxRates.find((t) => t.ratePercent === 0);
+      if (exento) return exento;
+    }
+    if (prod?.ivaRate !== undefined) {
+      const matchRate = configuredTaxRates.find((t) => t.ratePercent === prod.ivaRate);
+      if (matchRate) return matchRate;
+    }
+    return (
+      configuredTaxRates.find((t) => t.isDefault) ||
+      configuredTaxRates.find((t) => t.ratePercent === (ivaSettings?.defaultRatePercent ?? 16)) ||
+      configuredTaxRates[0]
+    );
+  };
+
+  const initialTax = findMatchingTax(activeEditingProduct);
+  const [selectedTaxId, setSelectedTaxId] = useState<string>(initialTax?.id || 'general');
+
+  const initAppliesIva =
+    activeEditingProduct?.appliesIva !== undefined
+      ? activeEditingProduct.appliesIva
+      : initialTax
+      ? initialTax.ratePercent > 0
+      : true;
+  const initIvaRate =
+    activeEditingProduct?.ivaRate !== undefined
+      ? activeEditingProduct.ivaRate
+      : initialTax
+      ? initialTax.ratePercent
+      : defaultIvaRate;
+
   // Initial values based on whether we are editing or creating
   const initCurrency = activeEditingProduct?.priceCurrency || 'USD';
   const initBarcode = activeEditingProduct
     ? getProductBarcode(activeEditingProduct)
-    : (initialBarcode || '');
+    : initialBarcode || '';
   const initName = activeEditingProduct?.name || '';
 
   const initCost = activeEditingProduct
-    ? (initCurrency === 'VES'
-        ? (activeEditingProduct.costBs || activeEditingProduct.costPrice || 0)
-        : (activeEditingProduct.costUsd || (exchangeRateUsdToBs > 0 ? (activeEditingProduct.costBs || 0) / exchangeRateUsdToBs : 0)))
+    ? initCurrency === 'VES'
+      ? activeEditingProduct.costBs || activeEditingProduct.costPrice || 0
+      : activeEditingProduct.costUsd ||
+        (exchangeRateUsdToBs > 0 ? (activeEditingProduct.costBs || 0) / exchangeRateUsdToBs : 0)
     : 0;
 
   const initPrice = activeEditingProduct
-    ? (initCurrency === 'VES'
-        ? (activeEditingProduct.priceBs || activeEditingProduct.sellingPrice || 0)
-        : (activeEditingProduct.priceUsd || (exchangeRateUsdToBs > 0 ? (activeEditingProduct.priceBs || 0) / exchangeRateUsdToBs : 0)))
+    ? initCurrency === 'VES'
+      ? activeEditingProduct.priceBs || activeEditingProduct.sellingPrice || 0
+      : activeEditingProduct.priceUsd ||
+        (exchangeRateUsdToBs > 0 ? (activeEditingProduct.priceBs || 0) / exchangeRateUsdToBs : 0)
     : 0;
 
   // Form states in strict order
-  // 1. Nombre
+  // 1. Nombre y código
   const [name, setName] = useState(initName);
   const [barcode, setBarcode] = useState(initBarcode);
 
@@ -84,13 +138,28 @@ export function AddProductView({
   // 3. Precio de costo (en la moneda seleccionada)
   const [costPriceStr, setCostPriceStr] = useState(initCost > 0 ? String(initCost) : '');
 
-  // 4. Precio de venta (en la moneda seleccionada)
+  // 4. Modalidad de precio (manual vs porcentual) y precio de venta
+  const initPricingMethod: 'manual' | 'percentage' =
+    activeEditingProduct?.pricingMethod || 'manual';
+  const computedMargin =
+    activeEditingProduct?.profitMarginPercent !== undefined
+      ? String(activeEditingProduct.profitMarginPercent)
+      : initCost > 0 && initPrice > 0
+      ? (((initPrice - initCost) / initCost) * 100).toFixed(1)
+      : '30';
+
+  const [pricingMethod, setPricingMethod] = useState<'manual' | 'percentage'>(initPricingMethod);
+  const [profitMarginInput, setProfitMarginInput] = useState<string>(computedMargin);
   const [sellingPriceStr, setSellingPriceStr] = useState(initPrice > 0 ? String(initPrice) : '');
 
-  // 5. Stock inicial (una vez creado el producto el stock no puede ser alterado manualmente)
+  // 5. IVA del producto (seleccionado de impuestos configurados)
+  const [appliesIva, setAppliesIva] = useState<boolean>(initAppliesIva);
+  const [ivaRateStr, setIvaRateStr] = useState<string>(String(initIvaRate));
+
+  // 6. Stock inicial (una vez creado el producto el stock no puede ser alterado manualmente)
   const [stockStr, setStockStr] = useState(String(activeEditingProduct?.stock ?? 0));
 
-  // 6. Vender sin stock
+  // 7. Vender sin stock
   const [allowSellWithoutStock, setAllowSellWithoutStock] = useState(
     activeEditingProduct?.allowSellWithoutStock ?? false
   );
@@ -113,6 +182,21 @@ export function AddProductView({
 
     setCostPriceStr(cCost > 0 ? String(cCost) : '');
     setSellingPriceStr(cPrice > 0 ? String(cPrice) : '');
+
+    const matchedTax = findMatchingTax(prod);
+    setSelectedTaxId(matchedTax?.id || 'general');
+    setAppliesIva(matchedTax ? matchedTax.ratePercent > 0 : prod.appliesIva ?? true);
+    setIvaRateStr(String(matchedTax ? matchedTax.ratePercent : prod.ivaRate ?? defaultIvaRate));
+
+    setPricingMethod(prod.pricingMethod || 'manual');
+    const pMargin =
+      prod.profitMarginPercent !== undefined
+        ? String(prod.profitMarginPercent)
+        : cCost > 0 && cPrice > 0
+        ? (((cPrice - cCost) / cCost) * 100).toFixed(1)
+        : '30';
+    setProfitMarginInput(pMargin);
+
     setStockStr(String(prod.stock ?? 0));
     setAllowSellWithoutStock(!!prod.allowSellWithoutStock);
   };
@@ -141,7 +225,6 @@ export function AddProductView({
       populateFromProduct(existing);
       info(`Código existente: cargado «${existing.name}» en modo de edición.`);
     } else if (!productToEdit && activeEditingProduct) {
-      // Si el código ya no coincide con un producto existente y no se abrió desde editar en inventario
       setActiveEditingProduct(null);
     }
   };
@@ -155,11 +238,35 @@ export function AddProductView({
   const hasCost = cost > 0;
   const hasPrice = price > 0;
   const unitProfit = price - cost;
-  const profitMarginCost = hasCost ? ((unitProfit / cost) * 100) : (hasPrice ? 100 : 0);
-  const profitMarginSale = hasPrice ? ((unitProfit / price) * 100) : 0;
+  const profitMarginCost = hasCost ? (unitProfit / cost) * 100 : hasPrice ? 100 : 0;
+  const profitMarginSale = hasPrice ? (unitProfit / price) * 100 : 0;
   const totalPotentialProfit = unitProfit * stock;
   const totalInvestment = cost * stock;
   const totalSalesRevenue = price * stock;
+
+  // Cálculos de desglose de IVA
+  const parsedIvaRate = appliesIva ? Math.max(0, parseFloat(ivaRateStr) || 0) : 0;
+  const pricesIncludeIva = ivaSettings?.pricesIncludeIva ?? true;
+
+  let netPrice = price;
+  let ivaAmount = 0;
+  let finalConsumerPrice = price;
+
+  if (hasPrice) {
+    if (!appliesIva || parsedIvaRate === 0) {
+      netPrice = price;
+      ivaAmount = 0;
+      finalConsumerPrice = price;
+    } else if (pricesIncludeIva) {
+      finalConsumerPrice = price;
+      netPrice = Number((price / (1 + parsedIvaRate / 100)).toFixed(2));
+      ivaAmount = Number((price - netPrice).toFixed(2));
+    } else {
+      netPrice = price;
+      ivaAmount = Number((price * (parsedIvaRate / 100)).toFixed(2));
+      finalConsumerPrice = Number((price + ivaAmount).toFixed(2));
+    }
+  }
 
   // Currency conversion helpers
   const formatValueInSelected = (amount: number) => {
@@ -175,13 +282,80 @@ export function AddProductView({
     }
   };
 
+  const calculatePriceFromMargin = (marginVal: number, costVal: number) => {
+    if (costVal > 0) {
+      const calculated = Number((costVal * (1 + marginVal / 100)).toFixed(2));
+      setSellingPriceStr(String(calculated));
+    }
+  };
+
+  const handlePricingMethodChange = (newMethod: 'manual' | 'percentage') => {
+    setPricingMethod(newMethod);
+    if (newMethod === 'percentage') {
+      const m = parseFloat(profitMarginInput) || 30;
+      if (cost > 0) {
+        calculatePriceFromMargin(m, cost);
+      }
+    }
+  };
+
+  const handleMarginChange = (val: string) => {
+    setProfitMarginInput(val);
+    const m = parseFloat(val) || 0;
+    if (cost > 0) {
+      calculatePriceFromMargin(m, cost);
+    }
+  };
+
+  const handleCostChange = (val: string) => {
+    setCostPriceStr(val);
+    const c = Math.max(0, parseFloat(val) || 0);
+    if (pricingMethod === 'percentage' && c > 0) {
+      const m = parseFloat(profitMarginInput) || 30;
+      calculatePriceFromMargin(m, c);
+    }
+  };
+
+  const handleTaxRateChange = (newTaxId: string) => {
+    setSelectedTaxId(newTaxId);
+    const tax = configuredTaxRates.find((t) => t.id === newTaxId);
+    if (tax) {
+      setAppliesIva(tax.ratePercent > 0);
+      setIvaRateStr(String(tax.ratePercent));
+    }
+  };
+
+  const pricingMethodOptions: CustomSelectOption<'manual' | 'percentage'>[] = [
+    {
+      value: 'manual',
+      label: 'Precio de venta manual',
+      description: 'Ingresa directamente el precio de venta en la moneda seleccionada',
+    },
+    {
+      value: 'percentage',
+      label: 'Precio por margen porcentual (%)',
+      description: 'Calcula el precio automáticamente aplicando un porcentaje sobre el costo',
+    },
+  ];
+
+  const taxRateOptions: CustomSelectOption[] = configuredTaxRates.map((tr) => ({
+    value: tr.id,
+    label: tr.name,
+    badge: `${tr.ratePercent}%`,
+    description:
+      tr.ratePercent === 0
+        ? 'Exento de impuesto (0% IVA)'
+        : tr.isDefault
+        ? `Alícuota general configurada (${tr.ratePercent}%)`
+        : `Alícuota impositiva (${tr.ratePercent}%)`,
+  }));
+
   const handleCurrencySwitch = (newCurrency: 'USD' | 'VES') => {
     if (newCurrency === currency) return;
-    
+
     // Automatically convert values to the new currency using exchange rate
     if (exchangeRateUsdToBs > 0) {
       if (newCurrency === 'VES') {
-        // From USD to VES
         if (costPriceStr !== '') {
           setCostPriceStr((cost * exchangeRateUsdToBs).toFixed(2));
         }
@@ -189,7 +363,6 @@ export function AddProductView({
           setSellingPriceStr((price * exchangeRateUsdToBs).toFixed(2));
         }
       } else {
-        // From VES to USD
         if (costPriceStr !== '') {
           setCostPriceStr((cost / exchangeRateUsdToBs).toFixed(2));
         }
@@ -247,6 +420,12 @@ export function AddProductView({
       stock,
       minStockAlert: 3,
       allowSellWithoutStock,
+      pricingMethod,
+      profitMarginPercent:
+        pricingMethod === 'percentage' ? parseFloat(profitMarginInput) || 0 : undefined,
+      appliesIva,
+      ivaRate: appliesIva ? parsedIvaRate : 0,
+      taxRateId: selectedTaxId,
     };
 
     if (isEditing && activeEditingProduct && onUpdateProduct) {
@@ -272,6 +451,12 @@ export function AddProductView({
       setBarcode('');
       setCostPriceStr('');
       setSellingPriceStr('');
+      setPricingMethod('manual');
+      setProfitMarginInput('30');
+      const defTax = configuredTaxRates.find((t) => t.isDefault) || configuredTaxRates[0];
+      setSelectedTaxId(defTax?.id || 'general');
+      setAppliesIva(defTax ? defTax.ratePercent > 0 : true);
+      setIvaRateStr(String(defTax ? defTax.ratePercent : defaultIvaRate));
       setStockStr('0');
       setAllowSellWithoutStock(false);
     } else if (res.error) {
@@ -289,7 +474,8 @@ export function AddProductView({
           </h1>
           {isEditing && activeEditingProduct && (
             <p className="text-xs text-slate-500 mt-0.5">
-              Modificando: <span className="font-semibold text-slate-700">{activeEditingProduct.name}</span>
+              Modificando:{' '}
+              <span className="font-semibold text-slate-700">{activeEditingProduct.name}</span>
             </p>
           )}
         </div>
@@ -308,41 +494,34 @@ export function AddProductView({
         onSubmit={handleSubmit}
         className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5"
       >
-        {/* 1. Nombre */}
-        <div>
-          <label className="block text-xs font-bold text-slate-800 mb-1.5">
-            Nombre
-          </label>
-          <input
-            type="text"
-            required
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ej. Arroz Blanco 1kg"
-            className="w-full px-3.5 py-2.5 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-800 font-medium text-slate-900 placeholder:text-slate-400 transition-all"
-          />
-        </div>
-
-        {/* Código de barras / Código del producto */}
+        {/* 1. Código de barras / Código del producto */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-bold text-slate-800">
-              Código de barras / Código
+            <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <span>Código de barras / Código</span>
             </label>
             <span className="text-[11px] text-slate-500 font-medium">
               (Opcional para escáner y búsqueda ágil)
             </span>
           </div>
-          <div className="relative">
+          <div className="relative flex items-center">
             <Barcode className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
             <input
               type="text"
               value={barcode}
               onChange={(e) => handleBarcodeChange(e.target.value)}
               placeholder="Ej. 7501031311309 o código corto"
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-800 font-mono text-slate-900 placeholder:text-slate-400 transition-all"
+              className="w-full pl-10 pr-24 py-2.5 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-800 font-mono text-slate-900 placeholder:text-slate-400 transition-all"
             />
+            <button
+              type="button"
+              onClick={() => setIsBarcodeScannerOpen(true)}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-2xs transition-all cursor-pointer"
+              title="Abrir lector de código de barras"
+            >
+              <Barcode className="w-3.5 h-3.5 text-white" />
+              <span>Escanear</span>
+            </button>
           </div>
           {isEditing && activeEditingProduct && (
             <div className="mt-1.5 p-2 bg-slate-100/90 border border-slate-200/80 rounded-xl flex items-center gap-2 text-xs text-slate-700">
@@ -354,11 +533,22 @@ export function AddProductView({
           )}
         </div>
 
+        {/* 2. Nombre */}
+        <div>
+          <label className="block text-xs font-bold text-slate-800 mb-1.5">Nombre</label>
+          <input
+            type="text"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ej. Arroz Blanco 1kg"
+            className="w-full px-3.5 py-2.5 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-800 font-medium text-slate-900 placeholder:text-slate-400 transition-all"
+          />
+        </div>
+
         {/* 2. Moneda */}
         <div>
-          <label className="block text-xs font-bold text-slate-800 mb-1.5">
-            Moneda
-          </label>
+          <label className="block text-xs font-bold text-slate-800 mb-1.5">Moneda</label>
           <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
             <button
               type="button"
@@ -390,9 +580,7 @@ export function AddProductView({
         {/* 3. Precio de costo */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-bold text-slate-800">
-              Precio de costo
-            </label>
+            <label className="text-xs font-bold text-slate-800">Precio de costo</label>
             {cost > 0 && exchangeRateUsdToBs > 0 && (
               <span className="text-[11px] text-slate-500 font-medium">
                 Equivalente: {formatValueInAlternate(cost)}
@@ -408,43 +596,182 @@ export function AddProductView({
               step="any"
               min="0"
               value={costPriceStr}
-              onChange={(e) => setCostPriceStr(e.target.value)}
+              onChange={(e) => handleCostChange(e.target.value)}
               placeholder="0.00"
               className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-800 font-semibold text-slate-900 placeholder:text-slate-400 transition-all"
             />
           </div>
         </div>
 
-        {/* 4. Precio de venta */}
-        <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-bold text-slate-800">
-              Precio de venta
-            </label>
-            {price > 0 && exchangeRateUsdToBs > 0 && (
-              <span className="text-[11px] text-slate-500 font-medium">
-                Equivalente: {formatValueInAlternate(price)}
-              </span>
-            )}
-          </div>
-          <div className="relative">
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs select-none">
-              {currency === 'USD' ? '$' : 'Bs.'}
-            </span>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              required
-              value={sellingPriceStr}
-              onChange={(e) => setSellingPriceStr(e.target.value)}
-              placeholder="0.00"
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-800 font-bold text-slate-900 placeholder:text-slate-400 transition-all"
-            />
-          </div>
+        {/* 4. Precio de venta (Select personalizado Manual vs Porcentual) */}
+        <div className="bg-slate-50/70 border border-slate-200/90 rounded-xl p-3.5 sm:p-4 space-y-3">
+          <CustomSelect<'manual' | 'percentage'>
+            label="Modalidad de precio de venta"
+            value={pricingMethod}
+            onChange={handlePricingMethodChange}
+            options={pricingMethodOptions}
+            icon={<Calculator className="w-4 h-4 text-slate-700" />}
+          />
+
+          {pricingMethod === 'percentage' ? (
+            <div className="space-y-3 pt-1">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-800">
+                    Margen de ganancia sobre costo (%)
+                  </label>
+                  {cost > 0 && (
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      Costo: {formatValueInSelected(cost)}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={profitMarginInput}
+                    onChange={(e) => handleMarginChange(e.target.value)}
+                    placeholder="30"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-800 font-bold text-slate-900"
+                  />
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                    %
+                  </span>
+                </div>
+
+                {/* Botones de margen rápido */}
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <span className="text-[10px] text-slate-500 font-semibold mr-1">Sugeridos:</span>
+                  {['15', '20', '30', '40', '50', '100'].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => handleMarginChange(pct)}
+                      className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
+                        profitMarginInput === pct
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {cost <= 0 ? (
+                <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs text-amber-800">
+                  Ingresa el precio de costo arriba para calcular automáticamente el precio de venta.
+                </div>
+              ) : (
+                <div className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                      Precio de Venta Calculado
+                    </span>
+                    <span className="text-base font-bold text-slate-900 block mt-0.5">
+                      {formatValueInSelected(price)}
+                    </span>
+                  </div>
+                  {exchangeRateUsdToBs > 0 && (
+                    <div className="text-right">
+                      <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                        Equivalente
+                      </span>
+                      <span className="text-xs font-bold text-slate-600 block mt-0.5">
+                        {formatValueInAlternate(price)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-bold text-slate-800">Precio de venta manual</label>
+                {price > 0 && exchangeRateUsdToBs > 0 && (
+                  <span className="text-[11px] text-slate-500 font-medium">
+                    Equivalente: {formatValueInAlternate(price)}
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs select-none">
+                  {currency === 'USD' ? '$' : 'Bs.'}
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  value={sellingPriceStr}
+                  onChange={(e) => setSellingPriceStr(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-800 font-bold text-slate-900 placeholder:text-slate-400 transition-all"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* 5. Stock */}
+        {/* 5. Configuración de IVA (Seleccionable de los impuestos configurados) */}
+        <div className="bg-slate-50/70 border border-slate-200/90 rounded-xl p-3.5 sm:p-4 space-y-3">
+          <CustomSelect
+            label="Impuesto / Alícuota de IVA aplicable"
+            value={selectedTaxId}
+            onChange={handleTaxRateChange}
+            options={taxRateOptions}
+            icon={<Receipt className="w-4 h-4 text-slate-700" />}
+            helperText={
+              ivaSettings?.enabled === false
+                ? 'Nota: El cálculo global de IVA está desactivado en Ajustes.'
+                : undefined
+            }
+          />
+
+          {/* Desglose de Base Imponible y Monto de IVA */}
+          {hasPrice && (
+            <div className="pt-2 border-t border-slate-200/80 grid grid-cols-3 gap-2 text-center">
+              <div className="bg-white p-2 rounded-lg border border-slate-200/70 shadow-2xs">
+                <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                  Base Imponible
+                </span>
+                <span className="text-xs font-bold text-slate-800 block mt-0.5">
+                  {formatValueInSelected(netPrice)}
+                </span>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200/70 shadow-2xs">
+                <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                  IVA {appliesIva ? `(${parsedIvaRate}%)` : '(0%)'}
+                </span>
+                <span className="text-xs font-bold text-slate-800 block mt-0.5">
+                  {formatValueInSelected(ivaAmount)}
+                </span>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200/70 shadow-2xs">
+                <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                  Precio Cliente
+                </span>
+                <span className="text-xs font-bold text-slate-900 block mt-0.5">
+                  {formatValueInSelected(finalConsumerPrice)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <p className="text-[11px] text-slate-500">
+            {appliesIva
+              ? pricesIncludeIva
+                ? 'El precio de venta registrado ya incluye el IVA.'
+                : 'El IVA se sumará sobre el precio de venta al cobrar.'
+              : 'Este producto está exento de impuesto al valor agregado.'}
+          </p>
+        </div>
+
+        {/* 6. Stock */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label className="text-xs font-bold text-slate-800">
@@ -478,7 +805,7 @@ export function AddProductView({
           </p>
         </div>
 
-        {/* ESTADÍSTICA DE GANANCIAS DEL PRODUCTO (DEBAJO DEL STOCK) */}
+        {/* ESTADÍSTICA DE GANANCIAS DEL PRODUCTO */}
         <div className="bg-slate-50/80 border border-slate-200/90 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
@@ -572,7 +899,7 @@ export function AddProductView({
           )}
         </div>
 
-        {/* 6. Vender sin stock */}
+        {/* 7. Vender sin stock */}
         <div className="pt-1">
           <label
             htmlFor={allowSellWithoutStockId}
@@ -590,7 +917,8 @@ export function AddProductView({
                 Vender sin stock
               </span>
               <span className="text-[11px] text-slate-500 block mt-0.5 leading-relaxed select-none">
-                Permite registrar ventas de este producto en caja aunque no existan unidades en inventario.
+                Permite registrar ventas de este producto en caja aunque no existan unidades en
+                inventario.
               </span>
             </div>
           </label>
@@ -615,6 +943,18 @@ export function AddProductView({
           </button>
         </div>
       </form>
+
+      {/* Modal para escanear código de barras con la cámara */}
+      <BarcodeScannerModal
+        isOpen={isBarcodeScannerOpen}
+        onClose={() => setIsBarcodeScannerOpen(false)}
+        onScan={(scannedCode) => {
+          handleBarcodeChange(scannedCode);
+          setIsBarcodeScannerOpen(false);
+          success(`Código escaneado: ${scannedCode}`);
+        }}
+        title="Escanear Código de Producto"
+      />
     </div>
   );
 }

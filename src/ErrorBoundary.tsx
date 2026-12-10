@@ -46,6 +46,6 @@ export class ErrorBoundary extends Component<Props, State> {
       );
     }
 
-    return this.children ? (this.children as any) : this.props.children;
+    return this.props.children;
   }
 }

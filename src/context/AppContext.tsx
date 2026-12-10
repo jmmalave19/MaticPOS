@@ -4,22 +4,30 @@ import { useToast } from '../../components/ui/ToastContext';
 import { testFirestoreConnection } from '../../lib/firebase';
 import { AudioService } from '../../services/audio.service';
 import { Product } from '../../models/product.model';
-import { findBestProductMatch, findProductByExactCode } from '../../lib/product-matcher';
+import { findBestProductMatch, findProductByExactCode, ProductSearchBy } from '../../lib/product-matcher';
 
+import { useAuthController } from '../../controllers/useAuthController';
+import { useStoreController } from '../../controllers/useStoreController';
 import { useInventoryController } from '../../controllers/useInventoryController';
 import { useSettingsController } from '../../controllers/useSettingsController';
 import { useSessionController } from '../../controllers/useSessionController';
 import { usePOSController } from '../../controllers/usePOSController';
 import { useReportsController } from '../../controllers/useReportsController';
+import { useCustomerController } from '../../controllers/useCustomerController';
 
 interface AppContextValue {
+  authCtrl: ReturnType<typeof useAuthController>;
+  storeCtrl: ReturnType<typeof useStoreController>;
   inventoryCtrl: ReturnType<typeof useInventoryController>;
   settingsCtrl: ReturnType<typeof useSettingsController>;
   sessionCtrl: ReturnType<typeof useSessionController>;
   reportsCtrl: ReturnType<typeof useReportsController>;
   posCtrl: ReturnType<typeof usePOSController>;
+  customerCtrl: ReturnType<typeof useCustomerController>;
   globalSearchTerm: string;
   setGlobalSearchTerm: (term: string) => void;
+  globalSearchBy: ProductSearchBy;
+  setGlobalSearchBy: (by: ProductSearchBy) => void;
   barcodeForNewProduct: string;
   setBarcodeForNewProduct: (code: string) => void;
   productToEdit: Product | null;
@@ -47,6 +55,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const location = useLocation();
 
   const [globalSearchTerm, setGlobalSearchTerm] = useState('');
+  const [globalSearchBy, setGlobalSearchBy] = useState<ProductSearchBy>('name');
   const [barcodeForNewProduct, setBarcodeForNewProduct] = useState('');
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
   const lastScanRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
@@ -55,13 +64,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     testFirestoreConnection();
   }, []);
 
-  // Controllers
-  const settingsCtrl = useSettingsController();
-  const sessionCtrl = useSessionController(settingsCtrl.settings);
-  const inventoryCtrl = useInventoryController();
-  const reportsCtrl = useReportsController(settingsCtrl.settings);
+  // Auth & Stores
+  const authCtrl = useAuthController();
+  const storeCtrl = useStoreController(authCtrl.user, authCtrl.authReady);
+
+  const activeStoreId = storeCtrl.activeStoreId;
+
+  // Limpiar búsqueda/edición al cambiar de comercio
+  const [prevStoreId, setPrevStoreId] = useState<string | null>(activeStoreId);
+  if (activeStoreId !== prevStoreId) {
+    setPrevStoreId(activeStoreId);
+    setGlobalSearchTerm('');
+    setBarcodeForNewProduct('');
+    setProductToEdit(null);
+  }
+
+  // Controllers scoped by activeStoreId
+  const settingsCtrl = useSettingsController(activeStoreId, storeCtrl.canManageSettings);
+  const sessionCtrl = useSessionController(activeStoreId, settingsCtrl.settings);
+  const inventoryCtrl = useInventoryController(activeStoreId);
+  const reportsCtrl = useReportsController(activeStoreId, settingsCtrl.settings);
+  const customerCtrl = useCustomerController(activeStoreId);
 
   const posCtrl = usePOSController({
+    storeId: activeStoreId,
     products: inventoryCtrl.products,
     onStockDeducted: (updatedProducts) => {
       inventoryCtrl.syncProducts(updatedProducts);
@@ -108,7 +134,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const res = posCtrl.addToCart(found, 1);
         if (res.success) {
           AudioService.playScanSuccess();
-          success(`+1 ${found.name} agregado a la venta`);
         } else {
           AudioService.playScanWarning();
           toastError(res.message || 'Sin existencias suficientes');
@@ -142,7 +167,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const res = posCtrl.addToCart(found, 1);
         if (res.success) {
           AudioService.playScanSuccess();
-          success(`Cambiado a POS: +1 ${found.name} agregado a la venta`);
         } else {
           AudioService.playScanWarning();
           toastError(res.message || 'Sin existencias suficientes');
@@ -161,7 +185,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = posCtrl.addToCart(product, 1);
       if (res.success) {
         AudioService.playBarcodeBeep();
-        success(`+1 ${product.name} agregado a la venta`);
         setGlobalSearchTerm('');
       } else {
         AudioService.playScanWarning();
@@ -179,7 +202,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = posCtrl.addToCart(product, 1);
       if (res.success) {
         AudioService.playBarcodeBeep();
-        success(`Cambiado a POS: +1 ${product.name} agregado a la venta`);
         setGlobalSearchTerm('');
       } else {
         AudioService.playScanWarning();
@@ -190,13 +212,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Handle start editing product from inventory
   const handleStartEditProduct = (product: Product) => {
+    if (!storeCtrl.canManageProducts) {
+      toastError('No tienes privilegio para editar productos.');
+      return;
+    }
     setProductToEdit(product);
     setGlobalSearchTerm('');
     navigate('/agregar-producto');
   };
 
-  // Handle restoring stock when a sale is refunded/cancelled in reports
+  // Handle restoring stock when a sale is refunded/cancelled in reports (Owner only)
   const handleCancelSale = (saleId: string) => {
+    if (!storeCtrl.isOwner) {
+      toastError('Solo el propietario puede anular ventas.');
+      return;
+    }
     reportsCtrl.cancelSale(saleId, (itemsToRestore) => {
       let currentProds = [...inventoryCtrl.products];
       for (const item of itemsToRestore) {
@@ -239,13 +269,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
+        authCtrl,
+        storeCtrl,
         inventoryCtrl,
         settingsCtrl,
         sessionCtrl,
         reportsCtrl,
         posCtrl,
+        customerCtrl,
         globalSearchTerm,
         setGlobalSearchTerm,
+        globalSearchBy,
+        setGlobalSearchBy,
         barcodeForNewProduct,
         setBarcodeForNewProduct,
         productToEdit,

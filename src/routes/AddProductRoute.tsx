@@ -1,16 +1,21 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Navigate } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
 import { AddProductView } from '../../components/inventory/AddProductView';
 
 export function AddProductRoute() {
   const navigate = useNavigate();
   const {
+    storeCtrl,
     inventoryCtrl,
     settingsCtrl,
     productToEdit,
     setProductToEdit,
     barcodeForNewProduct,
   } = useAppContext();
+
+  if (!storeCtrl.canManageProducts) {
+    return <Navigate to="/inventario" replace />;
+  }
 
   return (
     <AddProductView
@@ -32,6 +37,7 @@ export function AddProductRoute() {
       formatBs={settingsCtrl.formatBs}
       formatUsd={settingsCtrl.formatUsd}
       initialBarcode={barcodeForNewProduct}
+      ivaSettings={settingsCtrl.settings.iva}
     />
   );
 }

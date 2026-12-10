@@ -1,44 +1,170 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Product, ProductInput, StockAdjustment } from '../models/product.model';
 import { StorageService } from '../services/storage.service';
 import { FirestoreService } from '../services/firestore.service';
 import {
   findBestProductMatch,
-  normalizeProductCode,
   matchesProductCode,
 } from '../lib/product-matcher';
 
-export function useInventoryController() {
-  const [products, setProducts] = useState<Product[]>(() => StorageService.getProducts());
-  const [adjustments, setAdjustments] = useState<StockAdjustment[]>(() => StorageService.getAdjustments());
+export function useInventoryController(storeId: string | null) {
+  const [products, setProducts] = useState<Product[]>(() =>
+    storeId ? StorageService.getProducts(storeId) : []
+  );
+  const [adjustments, setAdjustments] = useState<StockAdjustment[]>(() =>
+    storeId ? StorageService.getAdjustments(storeId) : []
+  );
+  const [localPendingIds, setLocalPendingIds] = useState<string[]>(() =>
+    storeId ? StorageService.getPendingSyncProductIds(storeId) : []
+  );
+  const [firestorePendingIds, setFirestorePendingIds] = useState<string[]>([]);
   const [isLoaded] = useState(true);
 
-  // Real-time Firestore sync
+  const localPendingIdsRef = useRef<string[]>(localPendingIds);
+  const productsRef = useRef<Product[]>(products);
+  const storeIdRef = useRef<string | null>(storeId);
+
   useEffect(() => {
+    localPendingIdsRef.current = localPendingIds;
+  }, [localPendingIds]);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+
+  useEffect(() => {
+    storeIdRef.current = storeId;
+  }, [storeId]);
+
+  const markPendingSync = useCallback((ids: string[], targetStoreId?: string | null) => {
+    const activeId = targetStoreId !== undefined ? targetStoreId : storeIdRef.current;
+    if (ids.length === 0 || !activeId) return;
+    setLocalPendingIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids]));
+      StorageService.savePendingSyncProductIds(next, activeId);
+      return next;
+    });
+  }, []);
+
+  const clearPendingSync = useCallback((ids: string[], targetStoreId?: string | null) => {
+    const activeId = targetStoreId !== undefined ? targetStoreId : storeIdRef.current;
+    if (ids.length === 0 || !activeId) return;
+    const removeSet = new Set(ids);
+    setLocalPendingIds((prev) => {
+      const next = prev.filter((id) => !removeSet.has(id));
+      if (next.length !== prev.length) {
+        StorageService.savePendingSyncProductIds(next, activeId);
+      }
+      return next;
+    });
+  }, []);
+
+  const [prevStoreId, setPrevStoreId] = useState<string | null>(storeId);
+  if (storeId !== prevStoreId) {
+    setPrevStoreId(storeId);
+    setProducts(storeId ? StorageService.getProducts(storeId) : []);
+    setAdjustments(storeId ? StorageService.getAdjustments(storeId) : []);
+    setLocalPendingIds(storeId ? StorageService.getPendingSyncProductIds(storeId) : []);
+    setFirestorePendingIds([]);
+  }
+
+  // Real-time Firestore sync scoped by active storeId
+  useEffect(() => {
+    if (!storeId) return;
+
     const unsub = FirestoreService.subscribeToProducts(
-      (remoteProducts) => {
-        setProducts(remoteProducts);
+      storeId,
+      (remoteProducts, pendingWriteIds = [], fromCache = false) => {
+        setFirestorePendingIds(pendingWriteIds);
+
+        const pendingWriteSet = new Set(pendingWriteIds);
+        const currentLocalPending = new Set(localPendingIdsRef.current);
+        const currentLocalMap = new Map(productsRef.current.map((p) => [p.id, p]));
+        const remoteMap = new Map(remoteProducts.map((p) => [p.id, p]));
+
+        if (!fromCache && currentLocalPending.size > 0) {
+          const confirmedIds: string[] = [];
+          remoteProducts.forEach((rp) => {
+            if (currentLocalPending.has(rp.id) && !pendingWriteSet.has(rp.id)) {
+              const lp = currentLocalMap.get(rp.id);
+              if (!lp || rp.updatedAt === lp.updatedAt) {
+                confirmedIds.push(rp.id);
+              }
+            }
+          });
+          if (confirmedIds.length > 0) {
+            clearPendingSync(confirmedIds, storeId);
+            confirmedIds.forEach((id) => currentLocalPending.delete(id));
+          }
+        }
+
+        const mergedList = [...remoteProducts];
+        currentLocalPending.forEach((pendingId) => {
+          const localProd = currentLocalMap.get(pendingId);
+          if (!localProd) return;
+          const remoteProd = remoteMap.get(pendingId);
+          if (!remoteProd) {
+            mergedList.unshift(localProd);
+          } else if (
+            !pendingWriteSet.has(pendingId) &&
+            new Date(localProd.updatedAt).getTime() > new Date(remoteProd.updatedAt).getTime()
+          ) {
+            const idx = mergedList.findIndex((p) => p.id === pendingId);
+            if (idx > -1) mergedList[idx] = localProd;
+          }
+        });
+
+        StorageService.saveProducts(mergedList, storeId);
+        setProducts(mergedList);
       },
       (err) => {
         console.warn('Firestore fallback a local storage:', err);
       }
     );
+
     return () => {
       if (unsub) unsub();
     };
-  }, []);
+  }, [storeId, clearPendingSync]);
 
   // Sync products state with storage & Firestore
-  const syncProducts = useCallback((newProducts: Product[]) => {
-    setProducts(newProducts);
-    StorageService.saveProducts(newProducts);
-  }, []);
+  const syncProducts = useCallback(
+    (newProducts: Product[]) => {
+      if (!storeId) return;
+      const prevMap = new Map(productsRef.current.map((p) => [p.id, p]));
+      const changedProducts = newProducts.filter((np) => {
+        const prev = prevMap.get(np.id);
+        return !prev || prev.updatedAt !== np.updatedAt || prev.stock !== np.stock;
+      });
+
+      setProducts(newProducts);
+      StorageService.saveProducts(newProducts, storeId);
+
+      if (changedProducts.length > 0) {
+        markPendingSync(changedProducts.map((p) => p.id), storeId);
+        changedProducts.forEach((prod) => {
+          FirestoreService.saveProduct(storeId, prod)
+            .then(() => {
+              clearPendingSync([prod.id], storeId);
+            })
+            .catch((err) => {
+              console.error('Error sincronizando producto en Firestore', err);
+            });
+        });
+      }
+    },
+    [storeId, markPendingSync, clearPendingSync]
+  );
 
   // Add new product
   const addProduct = useCallback(
     (input: ProductInput): { success: boolean; product?: Product; error?: string } => {
+      if (!storeId) {
+        return { success: false, error: 'Selecciona un comercio activo antes de registrar productos.' };
+      }
+
       const cleanBarcode = input.barcode ? String(input.barcode).trim() : '';
       if (cleanBarcode) {
         const exists = products.some((p) => matchesProductCode(p, cleanBarcode));
@@ -64,16 +190,20 @@ export function useInventoryController() {
         priceBs,
         costUsd,
         costBs,
-        sellingPrice: priceBs, // Main currency in Bs
+        sellingPrice: priceBs,
         costPrice: costBs,
         stock: Math.max(0, Number(input.stock) || 0),
         minStockAlert: Math.max(0, Number(input.minStockAlert) || 0),
         allowSellWithoutStock: !!input.allowSellWithoutStock,
+        pricingMethod: input.pricingMethod || 'manual',
+        profitMarginPercent: input.profitMarginPercent !== undefined ? Number(input.profitMarginPercent) : undefined,
+        appliesIva: input.appliesIva !== undefined ? !!input.appliesIva : true,
+        ivaRate: input.ivaRate !== undefined ? Math.max(0, Number(input.ivaRate) || 0) : 16,
+        taxRateId: input.taxRateId,
         createdAt: now,
         updatedAt: now,
       };
 
-      // Motivo de entrada por defecto al crear un producto: Nuevo registro
       const initialStockQty = Math.max(0, Number(input.stock) || 0);
       const initialAdjustment: StockAdjustment = {
         id: `adj_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -91,25 +221,35 @@ export function useInventoryController() {
       newProduct.movements = [initialAdjustment];
 
       const nextList = [newProduct, ...products];
-      syncProducts(nextList);
+      setProducts(nextList);
+      StorageService.saveProducts(nextList, storeId);
 
       const nextAdjustments = [initialAdjustment, ...adjustments];
       setAdjustments(nextAdjustments);
-      StorageService.saveAdjustments(nextAdjustments);
+      StorageService.saveAdjustments(nextAdjustments, storeId);
 
-      // Async write to Firestore
-      FirestoreService.saveProduct(newProduct).catch((err) => {
-        console.error('Error guardando producto en Firestore', err);
-      });
+      markPendingSync([newProduct.id], storeId);
+
+      FirestoreService.saveProduct(storeId, newProduct)
+        .then(() => {
+          clearPendingSync([newProduct.id], storeId);
+        })
+        .catch((err) => {
+          console.error('Error guardando producto en Firestore', err);
+        });
 
       return { success: true, product: newProduct };
     },
-    [products, adjustments, syncProducts]
+    [storeId, products, adjustments, markPendingSync, clearPendingSync]
   );
 
   // Update existing product
   const updateProduct = useCallback(
     (id: string, input: ProductInput): { success: boolean; error?: string } => {
+      if (!storeId) {
+        return { success: false, error: 'Selecciona un comercio activo.' };
+      }
+
       const cleanBarcode = input.barcode ? String(input.barcode).trim() : '';
       if (cleanBarcode) {
         const exists = products.some(
@@ -143,9 +283,14 @@ export function useInventoryController() {
             costBs,
             sellingPrice: priceBs,
             costPrice: costBs,
-            stock: p.stock, // El stock no se altera manualmente tras la creación
+            stock: p.stock,
             minStockAlert: Math.max(0, Number(input.minStockAlert) || 0),
             allowSellWithoutStock: input.allowSellWithoutStock !== undefined ? !!input.allowSellWithoutStock : !!p.allowSellWithoutStock,
+            pricingMethod: input.pricingMethod || p.pricingMethod || 'manual',
+            profitMarginPercent: input.profitMarginPercent !== undefined ? Number(input.profitMarginPercent) : p.profitMarginPercent,
+            appliesIva: input.appliesIva !== undefined ? !!input.appliesIva : (p.appliesIva !== undefined ? p.appliesIva : true),
+            ivaRate: input.ivaRate !== undefined ? Math.max(0, Number(input.ivaRate) || 0) : (p.ivaRate !== undefined ? p.ivaRate : 16),
+            taxRateId: input.taxRateId !== undefined ? input.taxRateId : p.taxRateId,
             updatedAt: now,
           };
           return updatedProduct;
@@ -153,33 +298,44 @@ export function useInventoryController() {
         return p;
       });
 
-      syncProducts(nextList);
+      setProducts(nextList);
+      StorageService.saveProducts(nextList, storeId);
 
       if (updatedProduct) {
-        FirestoreService.saveProduct(updatedProduct).catch((err) => {
-          console.error('Error actualizando producto en Firestore', err);
-        });
+        const targetId = updatedProduct.id;
+        markPendingSync([targetId], storeId);
+        FirestoreService.saveProduct(storeId, updatedProduct)
+          .then(() => {
+            clearPendingSync([targetId], storeId);
+          })
+          .catch((err) => {
+            console.error('Error actualizando producto en Firestore', err);
+          });
       }
 
       return { success: true };
     },
-    [products, syncProducts]
+    [storeId, products, markPendingSync, clearPendingSync]
   );
 
   // Delete product
   const deleteProduct = useCallback(
     (id: string) => {
+      if (!storeId) return;
       const nextList = products.filter((p) => p.id !== id);
-      syncProducts(nextList);
+      setProducts(nextList);
+      StorageService.saveProducts(nextList, storeId);
+      clearPendingSync([id], storeId);
+      setFirestorePendingIds((prev) => prev.filter((item) => item !== id));
 
-      FirestoreService.deleteProduct(id).catch((err) => {
+      FirestoreService.deleteProduct(storeId, id).catch((err) => {
         console.error('Error eliminando producto en Firestore', err);
       });
     },
-    [products, syncProducts]
+    [storeId, products, clearPendingSync]
   );
 
-  // Adjust stock (solo entrada y salida)
+  // Adjust stock
   const adjustStock = useCallback(
     (
       productId: string,
@@ -188,6 +344,7 @@ export function useInventoryController() {
       reason: string,
       description?: string
     ) => {
+      if (!storeId) return;
       const target = products.find((p) => p.id === productId);
       if (!target) return;
 
@@ -225,18 +382,23 @@ export function useInventoryController() {
       const nextProducts = products.map((p) => (p.id === productId ? updatedProd : p));
       const nextAdjustments = [adjustment, ...adjustments];
 
-      syncProducts(nextProducts);
+      setProducts(nextProducts);
+      StorageService.saveProducts(nextProducts, storeId);
       setAdjustments(nextAdjustments);
-      StorageService.saveAdjustments(nextAdjustments);
+      StorageService.saveAdjustments(nextAdjustments, storeId);
 
-      FirestoreService.saveProduct(updatedProd).catch((err) => {
-        console.error('Error actualizando stock en Firestore', err);
-      });
+      markPendingSync([productId], storeId);
+      FirestoreService.saveProduct(storeId, updatedProd)
+        .then(() => {
+          clearPendingSync([productId], storeId);
+        })
+        .catch((err) => {
+          console.error('Error actualizando stock en Firestore', err);
+        });
     },
-    [products, adjustments, syncProducts]
+    [storeId, products, adjustments, markPendingSync, clearPendingSync]
   );
 
-  // Find product by barcode
   const findProductByBarcode = useCallback(
     (barcode: string): Product | undefined => {
       return findBestProductMatch(products, barcode);
@@ -244,7 +406,6 @@ export function useInventoryController() {
     [products]
   );
 
-  // Categories list
   const categories = useMemo(() => {
     const catSet = new Set<string>();
     products.forEach((p) => {
@@ -253,21 +414,38 @@ export function useInventoryController() {
     return Array.from(catSet).sort();
   }, [products]);
 
-  // Low stock products alert list
   const lowStockProducts = useMemo(() => {
     return products.filter((p) => p.stock <= p.minStockAlert);
   }, [products]);
 
+  const unsyncedProductIds = useMemo(() => {
+    const existingIds = new Set(products.map((p) => p.id));
+    const combined = new Set<string>();
+    localPendingIds.forEach((id) => {
+      if (existingIds.has(id)) combined.add(id);
+    });
+    firestorePendingIds.forEach((id) => {
+      if (existingIds.has(id)) combined.add(id);
+    });
+    return Array.from(combined);
+  }, [products, localPendingIds, firestorePendingIds]);
+
+  const unsyncedProductsCount = unsyncedProductIds.length;
+
   const reloadFromStorage = useCallback(() => {
-    setProducts(StorageService.getProducts());
-    setAdjustments(StorageService.getAdjustments());
-  }, []);
+    if (!storeId) return;
+    setProducts(StorageService.getProducts(storeId));
+    setAdjustments(StorageService.getAdjustments(storeId));
+    setLocalPendingIds(StorageService.getPendingSyncProductIds(storeId));
+  }, [storeId]);
 
   return {
     products,
     adjustments,
     categories,
     lowStockProducts,
+    unsyncedProductIds,
+    unsyncedProductsCount,
     isLoaded,
     addProduct,
     updateProduct,

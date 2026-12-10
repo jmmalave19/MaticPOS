@@ -7,29 +7,41 @@ import { AppSettings } from '../models/settings.model';
 import { StorageService } from '../services/storage.service';
 import { FirestoreService } from '../services/firestore.service';
 
-export function useSessionController(settings: AppSettings) {
+export function getLocalDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function useSessionController(storeId: string | null, settings: AppSettings) {
   const [activeSession, setActiveSession] = useState<WorkDaySession | null>(() =>
-    StorageService.getActiveSession()
+    storeId ? StorageService.getActiveSession(storeId) : null
   );
   const [sessions, setSessions] = useState<WorkDaySession[]>(() =>
-    StorageService.getSessions()
+    storeId ? StorageService.getSessions(storeId) : []
   );
+  const [prevStoreId, setPrevStoreId] = useState<string | null>(storeId);
 
-  // Real-time Firestore sync
+  if (storeId !== prevStoreId) {
+    setPrevStoreId(storeId);
+    setActiveSession(storeId ? StorageService.getActiveSession(storeId) : null);
+    setSessions(storeId ? StorageService.getSessions(storeId) : []);
+  }
+
   useEffect(() => {
+    if (!storeId) return;
+
     const unsub = FirestoreService.subscribeToSessions(
+      storeId,
       (remoteSessions) => {
-        // Garantizar unicidad de IDs de sesiones
         const unique = remoteSessions.filter(
           (s, idx, self) => idx === self.findIndex((t) => t.id === s.id)
         );
         setSessions(unique);
-        // Look for open session
         const open = unique.find((s) => s.status === 'open') || null;
-        if (open) {
-          setActiveSession(open);
-          StorageService.saveActiveSession(open);
-        }
+        setActiveSession(open);
+        StorageService.saveActiveSession(open, storeId);
       },
       (err) => {
         console.warn('Firestore sessions fallback:', err);
@@ -38,49 +50,87 @@ export function useSessionController(settings: AppSettings) {
     return () => {
       if (unsub) unsub();
     };
-  }, []);
+  }, [storeId]);
 
-  // Iniciar Día (Apertura de jornada)
+  const todayDateString = getLocalDateString();
+  const hasSessionClosedToday = sessions.some((s) => {
+    if (s.status !== 'closed') return false;
+    if (s.dateString === todayDateString) return true;
+    if (s.openedAt) {
+      const openedDate = new Date(s.openedAt);
+      if (!isNaN(openedDate.getTime()) && getLocalDateString(openedDate) === todayDateString) {
+        return true;
+      }
+    }
+    return false;
+  });
+
   const openDay = useCallback(
     (initialCashBs: number = 0, initialCashUsd: number = 0): { success: boolean; session?: WorkDaySession; error?: string } => {
+      if (!storeId) {
+        return { success: false, error: 'Selecciona un comercio activo.' };
+      }
       if (activeSession && activeSession.status === 'open') {
         return { success: false, error: 'Ya existe una jornada iniciada actualmente.' };
       }
 
+      const todayStr = getLocalDateString();
+      const closedToday = sessions.some((s) => {
+        if (s.status !== 'closed') return false;
+        if (s.dateString === todayStr) return true;
+        if (s.openedAt) {
+          const openedDate = new Date(s.openedAt);
+          if (!isNaN(openedDate.getTime()) && getLocalDateString(openedDate) === todayStr) {
+            return true;
+          }
+        }
+        return false;
+      });
+
+      if (closedToday) {
+        return {
+          success: false,
+          error: 'La jornada de hoy ya fue cerrada. Podrás iniciar una nueva jornada el día de mañana.',
+        };
+      }
+
       const now = new Date();
       const newSession: WorkDaySession = {
-        id: `session_${Date.now()}`,
+        id: `session_${todayStr}`,
         status: 'open',
-        dateString: now.toISOString().slice(0, 10),
+        dateString: todayStr,
         openedAt: now.toISOString(),
         initialCashBs: Math.max(0, initialCashBs),
         initialCashUsd: Math.max(0, initialCashUsd),
       };
 
       setActiveSession(newSession);
-      StorageService.saveActiveSession(newSession);
+      StorageService.saveActiveSession(newSession, storeId);
 
-      setSessions((prev) => [newSession, ...prev.filter((s) => s.id !== newSession.id)]);
+      const nextSessions = [newSession, ...sessions.filter((s) => s.id !== newSession.id)];
+      setSessions(nextSessions);
+      StorageService.saveSessions(nextSessions, storeId);
 
-      FirestoreService.saveSession(newSession).catch((err) => {
+      FirestoreService.saveSession(storeId, newSession).catch((err) => {
         console.error('Error guardando jornada en Firestore', err);
       });
 
       return { success: true, session: newSession };
     },
-    [activeSession]
+    [storeId, activeSession, sessions]
   );
 
-  // Finalizar Día (Cierre de jornada)
   const closeDay = useCallback(
     (params: { sales: Sale[]; closingNotes?: string }): { success: boolean; closedSession?: WorkDaySession; error?: string } => {
+      if (!storeId) {
+        return { success: false, error: 'Selecciona un comercio activo.' };
+      }
       if (!activeSession || activeSession.status !== 'open') {
         return { success: false, error: 'No hay ninguna jornada activa para finalizar.' };
       }
 
       const { sales, closingNotes } = params;
 
-      // Filter sales belonging to this session
       const sessionSales = sales.filter(
         (s) =>
           s.sessionId === activeSession.id ||
@@ -116,7 +166,6 @@ export function useSessionController(settings: AppSettings) {
           totalCostUsd += (item.unitCostUsd || 0) * item.quantity;
         }
 
-        // Breakdown by payment method
         if (sale.paymentMethod === 'efectivo') {
           breakdown.efectivoBs += sale.totalBs;
           breakdown.efectivoUsd += sale.totalUsd;
@@ -142,7 +191,6 @@ export function useSessionController(settings: AppSettings) {
       const grossProfitBs = Math.max(0, totalSalesBs - totalCostBs);
       const grossProfitUsd = Math.max(0, totalSalesUsd - totalCostUsd);
 
-      // Commission calculation based on settings
       let commissionBs = 0;
       let commissionUsd = 0;
       if (settings.commission.enabled && settings.commission.ratePercent > 0) {
@@ -151,7 +199,6 @@ export function useSessionController(settings: AppSettings) {
           commissionBs = Number((totalSalesBs * factor).toFixed(2));
           commissionUsd = Number((totalSalesUsd * factor).toFixed(2));
         } else {
-          // 'gross_profit'
           commissionBs = Number((grossProfitBs * factor).toFixed(2));
           commissionUsd = Number((grossProfitUsd * factor).toFixed(2));
         }
@@ -174,34 +221,35 @@ export function useSessionController(settings: AppSettings) {
         expectedCashUsd: activeSession.initialCashUsd + breakdown.efectivoUsd,
       };
 
-      // Reemplazar la sesión existente sin duplicar el ID en la lista
       const nextSessions = [
         closedSession,
         ...sessions.filter((s) => s.id !== closedSession.id),
       ];
       setSessions(nextSessions);
-      StorageService.saveSessions(nextSessions);
+      StorageService.saveSessions(nextSessions, storeId);
 
       setActiveSession(null);
-      StorageService.saveActiveSession(null);
+      StorageService.saveActiveSession(null, storeId);
 
-      FirestoreService.saveSession(closedSession).catch((err) => {
+      FirestoreService.saveSession(storeId, closedSession).catch((err) => {
         console.error('Error guardando cierre en Firestore', err);
       });
 
       return { success: true, closedSession };
     },
-    [activeSession, sessions, settings]
+    [storeId, activeSession, sessions, settings]
   );
 
   const reloadSessions = useCallback(() => {
-    setActiveSession(StorageService.getActiveSession());
-    setSessions(StorageService.getSessions());
-  }, []);
+    if (!storeId) return;
+    setActiveSession(StorageService.getActiveSession(storeId));
+    setSessions(StorageService.getSessions(storeId));
+  }, [storeId]);
 
   return {
     activeSession,
     isDayOpen: !!activeSession && activeSession.status === 'open',
+    hasSessionClosedToday,
     sessions,
     openDay,
     closeDay,

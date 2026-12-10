@@ -1,14 +1,103 @@
 {
   "entities": {
-    "Product": {
-      "title": "Product",
-      "description": "Producto del inventario",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado del usuario autenticado",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "ID único del producto" },
-        "name": { "type": "string", "description": "Nombre del producto" },
-        "barcode": { "type": "string", "description": "Código de barras o SKU" },
-        "category": { "type": "string", "description": "Categoría del producto" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID de Firebase Auth" },
+        "email": { "type": "string", "maxLength": 120, "description": "Correo electrónico verificado en minúsculas" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Nombre visible del usuario" },
+        "photoURL": { "type": "string", "maxLength": 500, "description": "URL de foto de perfil" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al crear" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al actualizar" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Comercio o negocio configurado por un propietario",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID único del comercio" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Nombre comercial del negocio" },
+        "rif": { "type": "string", "maxLength": 32, "description": "RIF o identificación fiscal" },
+        "address": { "type": "string", "maxLength": 200, "description": "Dirección física" },
+        "phone": { "type": "string", "maxLength": 32, "description": "Teléfono de contacto" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID del propietario del comercio" },
+        "ownerEmail": { "type": "string", "maxLength": 120, "description": "Correo del propietario" },
+        "ownerPasscodeHash": { "type": "string", "maxLength": 128, "description": "Hash SHA-256 opcional de la clave del propietario para desbloquear el terminal" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al crear" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al actualizar" }
+      },
+      "required": ["id", "name", "ownerId", "ownerEmail", "createdAt", "updatedAt"]
+    },
+    "StoreOperator": {
+      "title": "StoreOperator",
+      "description": "Perfil de operador sin correo creado por el propietario para manejar ventas e inventario con clave de desbloqueo",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID único del perfil de operador" },
+        "storeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID del comercio" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID del propietario del comercio" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Nombre del operador" },
+        "passcodeHash": { "type": "string", "minLength": 16, "maxLength": 128, "description": "Hash SHA-256 de la clave de desbloqueo del operador" },
+        "role": { "type": "string", "enum": ["operator"], "description": "Rol operativo restringido" },
+        "permissions": { "type": "array", "description": "Permisos habilitados (sales, inventory, manage_settings, manage_products, manage_operators, view_reports, adjust_inventory)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al crear" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al actualizar" }
+      },
+      "required": ["id", "storeId", "ownerId", "name", "passcodeHash", "role", "permissions", "createdAt", "updatedAt"]
+    },
+    "StoreMember": {
+      "title": "StoreMember",
+      "description": "Membresía de acceso por usuario dentro de un comercio (propietario u operador)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID del miembro" },
+        "storeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID del comercio" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Nombre del comercio" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID del propietario del comercio" },
+        "email": { "type": "string", "maxLength": 120, "description": "Correo del miembro" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Nombre del miembro" },
+        "role": { "type": "string", "enum": ["owner", "operator"], "description": "Rol asignado dentro del comercio" },
+        "permissions": { "type": "array", "description": "Permisos de módulos habilitados (sales, inventory)" },
+        "inviteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID de la invitación aceptada (si aplica)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al crear" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al actualizar" }
+      },
+      "required": ["uid", "storeId", "storeName", "ownerId", "email", "displayName", "role", "permissions", "createdAt", "updatedAt"]
+    },
+    "StoreInvite": {
+      "title": "StoreInvite",
+      "description": "Invitación emitida por un propietario para agregar un operador de ventas e inventario",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID de la invitación" },
+        "storeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID del comercio" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Nombre del comercio" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID del propietario" },
+        "ownerEmail": { "type": "string", "maxLength": 120, "description": "Correo del propietario" },
+        "email": { "type": "string", "maxLength": 120, "description": "Correo del operador invitado en minúsculas" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Nombre asignado al operador" },
+        "role": { "type": "string", "enum": ["operator"], "description": "Rol de la invitación" },
+        "permissions": { "type": "array", "description": "Permisos restringidos a ventas e inventario" },
+        "status": { "type": "string", "enum": ["pending", "accepted"], "description": "Estado de la invitación" },
+        "acceptedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID del operador que aceptó" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al crear" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Marca temporal del servidor al actualizar" }
+      },
+      "required": ["id", "storeId", "storeName", "ownerId", "ownerEmail", "email", "name", "role", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Producto del inventario perteneciente a un comercio",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID único del producto" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Nombre del producto" },
+        "barcode": { "type": "string", "maxLength": 100, "description": "Código de barras o SKU" },
+        "category": { "type": "string", "maxLength": 100, "description": "Categoría del producto" },
         "priceCurrency": { "type": "string", "enum": ["USD", "VES"], "description": "Moneda en la que se fijó el precio" },
         "priceUsd": { "type": "number", "description": "Precio en dólares" },
         "priceBs": { "type": "number", "description": "Precio en bolívares" },
@@ -18,46 +107,55 @@
         "costPrice": { "type": "number", "description": "Costo en Bs" },
         "stock": { "type": "number", "description": "Existencias disponibles" },
         "minStockAlert": { "type": "number", "description": "Alerta de stock mínimo" },
-        "notes": { "type": "string", "description": "Notas adicionales" },
+        "allowSellWithoutStock": { "type": "boolean", "description": "Permitir vender sin stock" },
+        "pricingMethod": { "type": "string", "enum": ["manual", "percentage"], "description": "Método de cálculo de precio" },
+        "profitMarginPercent": { "type": "number", "description": "Margen porcentual configurado" },
+        "appliesIva": { "type": "boolean", "description": "Si aplica IVA (gravable vs exento)" },
+        "ivaRate": { "type": "number", "description": "Tasa de IVA del producto en porcentaje" },
+        "taxRateId": { "type": "string", "maxLength": 64, "description": "ID de alícuota fiscal aplicada" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Notas adicionales" },
         "movements": { "type": "array", "description": "Historial de movimientos de stock del producto" },
-        "createdAt": { "type": "string", "description": "Fecha de creación ISO" },
-        "updatedAt": { "type": "string", "description": "Fecha de actualización ISO" }
+        "createdAt": { "type": "string", "maxLength": 64, "description": "Fecha de creación ISO" },
+        "updatedAt": { "type": "string", "maxLength": 64, "description": "Fecha de actualización ISO" }
       },
       "required": ["id", "name", "priceCurrency", "priceUsd", "priceBs", "stock"]
     },
     "Sale": {
       "title": "Sale",
-      "description": "Registro de venta realizada",
+      "description": "Registro inmutable de venta realizada en un comercio",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "ID de la venta" },
-        "receiptNumber": { "type": "string", "description": "Número de ticket" },
-        "sessionId": { "type": "string", "description": "ID de la jornada de trabajo" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID de la venta" },
+        "receiptNumber": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Número de ticket" },
+        "sessionId": { "type": "string", "maxLength": 128, "description": "ID de la jornada de trabajo" },
+        "items": { "type": "array", "description": "Artículos vendidos" },
         "subtotalBs": { "type": "number", "description": "Subtotal en Bs" },
         "discountBs": { "type": "number", "description": "Descuento en Bs" },
         "totalBs": { "type": "number", "description": "Total en Bs" },
         "totalUsd": { "type": "number", "description": "Total en USD" },
         "exchangeRateAtSale": { "type": "number", "description": "Tasa de cambio aplicada" },
-        "paymentMethod": { "type": "string", "description": "Método de pago" },
+        "paymentMethod": { "type": "string", "enum": ["efectivo", "divisa", "tarjeta", "pago_movil", "biopago", "transferencia", "cashea", "credito", "otro"], "description": "Método de pago" },
         "amountTenderedInCurrency": { "type": "number", "description": "Monto entregado" },
         "changeGivenInCurrency": { "type": "number", "description": "Vuelto entregado" },
-        "customerName": { "type": "string", "description": "Nombre del cliente" },
-        "customerDoc": { "type": "string", "description": "Documento del cliente" },
-        "notes": { "type": "string", "description": "Observaciones" },
-        "timestamp": { "type": "string", "description": "Fecha y hora ISO" }
+        "customerId": { "type": "string", "maxLength": 128, "description": "ID del cliente" },
+        "customerName": { "type": "string", "maxLength": 150, "description": "Nombre del cliente" },
+        "customerDoc": { "type": "string", "maxLength": 40, "description": "Documento del cliente" },
+        "customerPhone": { "type": "string", "maxLength": 40, "description": "Teléfono del cliente" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Observaciones" },
+        "timestamp": { "type": "string", "maxLength": 64, "description": "Fecha y hora ISO" }
       },
-      "required": ["id", "receiptNumber", "totalBs", "totalUsd", "paymentMethod", "timestamp"]
+      "required": ["id", "receiptNumber", "items", "totalBs", "totalUsd", "paymentMethod", "timestamp"]
     },
     "WorkDaySession": {
       "title": "WorkDaySession",
-      "description": "Sesión de jornada laboral / caja",
+      "description": "Sesión de jornada laboral / caja de un comercio",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "ID de la jornada" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID de la jornada" },
         "status": { "type": "string", "enum": ["open", "closed"], "description": "Estado de la jornada" },
-        "dateString": { "type": "string", "description": "Fecha YYYY-MM-DD" },
-        "openedAt": { "type": "string", "description": "Fecha y hora de apertura ISO" },
-        "closedAt": { "type": "string", "description": "Fecha y hora de cierre ISO" },
+        "dateString": { "type": "string", "maxLength": 20, "description": "Fecha YYYY-MM-DD" },
+        "openedAt": { "type": "string", "maxLength": 64, "description": "Fecha y hora de apertura ISO" },
+        "closedAt": { "type": "string", "maxLength": 64, "description": "Fecha y hora de cierre ISO" },
         "initialCashBs": { "type": "number", "description": "Fondo inicial en Bs" },
         "initialCashUsd": { "type": "number", "description": "Fondo inicial en USD" },
         "totalSalesCount": { "type": "number", "description": "Cantidad de ventas" },
@@ -70,34 +168,81 @@
     },
     "AppSettings": {
       "title": "AppSettings",
-      "description": "Configuración global de la app",
+      "description": "Configuración operativa de un comercio",
       "type": "object",
       "properties": {
         "exchangeRateUsdToBs": { "type": "number", "description": "Tasa de cambio USD a Bs" },
         "exchangeRateMode": { "type": "string", "enum": ["manual", "auto"], "description": "Modalidad de actualización de la tasa" },
-        "exchangeRateLastSync": { "type": "string", "description": "Fecha y hora ISO de la última sincronización" },
-        "exchangeRateSourceDate": { "type": "string", "description": "Fecha oficial reportada por la API" },
-        "businessName": { "type": "string", "description": "Nombre del negocio" }
+        "exchangeRateLastSync": { "type": "string", "maxLength": 64, "description": "Fecha y hora ISO de la última sincronización" },
+        "exchangeRateSourceDate": { "type": "string", "maxLength": 64, "description": "Fecha oficial reportada por la API" },
+        "businessName": { "type": "string", "maxLength": 120, "description": "Nombre del negocio" },
+        "allowCreditSales": { "type": "boolean", "description": "Si permite ventas a crédito" },
+        "enabledPaymentMethods": { "type": "array", "description": "Métodos de pago activos" },
+        "commission": { "type": "object", "description": "Configuración de comisiones" },
+        "iva": { "type": "object", "description": "Configuración global de IVA" }
       },
       "required": ["exchangeRateUsdToBs"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Ficha de cliente por comercio con historial y saldo deudor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "ID único del cliente" },
+        "docId": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Cédula o RIF normalizado" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150, "description": "Nombre o razón social" },
+        "phone": { "type": "string", "maxLength": 40, "description": "Teléfono de contacto" },
+        "address": { "type": "string", "maxLength": 200, "description": "Dirección fiscal o residencia" },
+        "email": { "type": "string", "maxLength": 120, "description": "Correo electrónico del cliente" },
+        "creditBalanceBs": { "type": "number", "description": "Saldo deudor pendiente en Bs" },
+        "creditBalanceUsd": { "type": "number", "description": "Saldo deudor pendiente en USD" },
+        "lastPurchaseDate": { "type": "string", "maxLength": 64, "description": "Fecha de última compra ISO" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Notas del cliente" },
+        "createdAt": { "type": "string", "maxLength": 64, "description": "Fecha de registro ISO" }
+      },
+      "required": ["id", "docId", "name"]
     }
   },
   "firestore": {
-    "/products/{productId}": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Perfiles privados de usuario indexados por UID"
+    },
+    "/stores/{storeId}": {
+      "schema": "Store",
+      "description": "Comercios configurados por propietarios"
+    },
+    "/stores/{storeId}/members/{memberUid}": {
+      "schema": "StoreMember",
+      "description": "Miembros activos (propietario y operadores) de cada comercio"
+    },
+    "/stores/{storeId}/operators/{operatorId}": {
+      "schema": "StoreOperator",
+      "description": "Perfiles de operadores creados por el propietario con clave de acceso"
+    },
+    "/storeInvites/{inviteId}": {
+      "schema": "StoreInvite",
+      "description": "Invitaciones de acceso para operadores por comercio"
+    },
+    "/stores/{storeId}/products/{productId}": {
       "schema": "Product",
-      "description": "Colección de productos del inventario"
+      "description": "Productos del inventario aislados por comercio"
     },
-    "/sales/{saleId}": {
+    "/stores/{storeId}/sales/{saleId}": {
       "schema": "Sale",
-      "description": "Colección de ventas históricas"
+      "description": "Ventas históricas aisladas por comercio"
     },
-    "/sessions/{sessionId}": {
+    "/stores/{storeId}/sessions/{sessionId}": {
       "schema": "WorkDaySession",
-      "description": "Colección de jornadas de trabajo y cierres de caja"
+      "description": "Jornadas laborales y cierres de caja por comercio"
     },
-    "/settings/{settingId}": {
+    "/stores/{storeId}/settings/{settingId}": {
       "schema": "AppSettings",
-      "description": "Configuraciones del sistema"
+      "description": "Configuraciones operativas por comercio"
+    },
+    "/stores/{storeId}/customers/{customerId}": {
+      "schema": "Customer",
+      "description": "Clientes y cuentas corrientes por comercio"
     }
   }
 }
