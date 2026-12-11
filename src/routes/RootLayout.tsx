@@ -41,6 +41,10 @@ export function RootLayout() {
     return (
       <LoginView
         onSignInWithGoogle={authCtrl.signInWithGoogle}
+        onSignInWithEmailLink={authCtrl.signInWithEmailLink}
+        needsEmailForLink={authCtrl.needsEmailForLink}
+        onConfirmEmailLink={authCtrl.confirmEmailLinkSignIn}
+        emailLinkError={authCtrl.emailLinkError}
         isSigningIn={authCtrl.isSigningIn}
       />
     );
@@ -84,14 +88,14 @@ export function RootLayout() {
   const activeModule = getActiveModule();
 
   // Bloqueo de rutas según privilegios asignados al perfil activo
+  if (activeModule === 'pos' && !storeCtrl.canSell) {
+    return <Navigate to="/inventario" replace />;
+  }
   if (activeModule === 'add-product' && !storeCtrl.canManageProducts) {
     return <Navigate to="/inventario" replace />;
   }
-  if (activeModule === 'reports' && !storeCtrl.canViewReports) {
-    return <Navigate to="/pos" replace />;
-  }
   if (activeModule === 'settings' && !storeCtrl.canManageSettings && !storeCtrl.canManageOperators) {
-    return <Navigate to="/pos" replace />;
+    return <Navigate to={storeCtrl.canSell ? '/pos' : '/inventario'} replace />;
   }
 
   return (
@@ -128,7 +132,7 @@ export function RootLayout() {
           onSearchChange={(val) => {
             setGlobalSearchTerm(val);
             if (val && activeModule !== 'pos' && activeModule !== 'inventory' && activeModule !== 'add-product') {
-              navigate('/pos');
+              navigate(storeCtrl.canSell ? '/pos' : '/inventario');
             }
           }}
           searchBy={globalSearchBy}
@@ -154,8 +158,9 @@ export function RootLayout() {
         unsyncedCount={inventoryCtrl.unsyncedProductsCount}
         isDayOpen={sessionCtrl.isDayOpen}
         userRole={storeCtrl.activeRole}
+        canAccessPos={storeCtrl.canSell}
         canAccessAddProduct={storeCtrl.canManageProducts}
-        canAccessReports={storeCtrl.canViewReports}
+        canAccessReports={true}
         canAccessSettings={storeCtrl.canManageSettings || storeCtrl.canManageOperators}
       />
     </div>

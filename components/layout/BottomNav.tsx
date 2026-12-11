@@ -13,6 +13,7 @@ interface BottomNavProps {
   lowStockCount?: number;
   isDayOpen: boolean;
   userRole?: StoreRole | null;
+  canAccessPos?: boolean;
   canAccessAddProduct?: boolean;
   canAccessReports?: boolean;
   canAccessSettings?: boolean;
@@ -40,6 +41,7 @@ export function BottomNav({
   unsyncedCount = 0,
   isDayOpen,
   userRole = 'owner',
+  canAccessPos,
   canAccessAddProduct,
   canAccessReports,
   canAccessSettings,
@@ -64,8 +66,9 @@ export function BottomNav({
     navigate(TAB_ROUTES[mod]);
   };
 
+  const allowPos = canAccessPos ?? true;
   const allowAddProduct = canAccessAddProduct ?? true;
-  const allowReports = canAccessReports ?? userRole !== 'operator';
+  const allowReports = canAccessReports ?? true;
   const allowSettings = canAccessSettings ?? userRole !== 'operator';
 
   const navItems = useMemo(() => {
@@ -91,7 +94,7 @@ export function BottomNav({
         icon: ShoppingBag,
         badge: cartCount > 0 ? cartCount : null,
         badgeColor: 'bg-emerald-500 text-white',
-        visible: true,
+        visible: allowPos,
       },
       {
         id: 'reports' as AppModule,
@@ -111,7 +114,7 @@ export function BottomNav({
     ];
 
     return allItems.filter((item) => item.visible);
-  }, [cartCount, unsyncedCount, isDayOpen, allowAddProduct, allowReports, allowSettings]);
+  }, [cartCount, unsyncedCount, isDayOpen, allowPos, allowAddProduct, allowReports, allowSettings]);
 
   const gridColsClass = GRID_COLS_BY_COUNT[navItems.length] || 'grid-cols-5';
 

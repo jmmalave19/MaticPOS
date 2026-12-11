@@ -47,8 +47,8 @@ export default defineConfig({
       includeAssets: ['favicon.png', 'apple-touch-icon.png', 'icon.svg'],
       manifest: {
         id: '/',
-        name: 'StockVenta - Inventario y Punto de Venta Multimoneda',
-        short_name: 'StockVenta',
+        name: 'MaticPOS - Inventario y Punto de Venta Multimoneda',
+        short_name: 'MaticPOS',
         description: 'Sistema integral de punto de venta (POS) e inventario con soporte multimoneda, lector de códigos de barra, reportes de ventas del día e interfaz optimizada para móviles.',
         theme_color: '#0f172a',
         background_color: '#0f172a',

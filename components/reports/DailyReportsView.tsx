@@ -5,9 +5,10 @@ import { useNavigate } from 'react-router-dom';
 import { DailyReportSummary } from '../../models/report.model';
 import { Sale, PaymentMethod, PAYMENT_METHOD_LABELS } from '../../models/sale.model';
 import { StockAdjustment } from '../../models/product.model';
-import { WorkDaySession } from '../../models/session.model';
-import { DayOpenModal } from './DayOpenModal';
+import { OperatorCashRegister, WorkDaySession } from '../../models/session.model';
 import { DayCloseReportModal } from './DayCloseReportModal';
+import { CashReconciliationModal } from './CashReconciliationModal';
+import { OperatorCloseReportModal } from './OperatorCloseReportModal';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { useToast } from '../ui/ToastContext';
 import {
@@ -28,53 +29,128 @@ import {
   ArrowRight,
   Eye,
   ShoppingBag,
+  Calculator,
+  CheckCircle2,
+  UserCheck,
 } from 'lucide-react';
 
 interface DailyReportsViewProps {
   dailySummary: DailyReportSummary;
+  allSales?: Sale[];
   dailyAdjustments?: StockAdjustment[];
   selectedDate: string;
   onSelectDate: (date: string) => void;
   formatBs: (amount: number) => string;
   formatUsd: (amount: number) => string;
   onCancelSale: (saleId: string) => void;
+  isOwner?: boolean;
+  canSell?: boolean;
+  canManageWorkday?: boolean;
+  canViewOtherReconciliations?: boolean;
+  activeOperatorId?: string | null;
+  activeOperatorName?: string;
   isDayOpen: boolean;
+  isCashRegisterOpen?: boolean;
+  hasOperatorClosedRegisterToday?: boolean;
+  currentOperatorRegister?: OperatorCashRegister | null;
   hasSessionClosedToday?: boolean;
   activeSession: WorkDaySession | null;
   sessions: WorkDaySession[];
   onOpenDay: (initialBs: number, initialUsd: number) => { success: boolean; session?: WorkDaySession; error?: string };
   onCloseDay: (params: { sales: Sale[]; closingNotes?: string }) => { success: boolean; closedSession?: WorkDaySession; error?: string };
+  onGetReconciliationPreview?: (sales: Sale[], operatorIdOverride?: string) => OperatorCashRegister | null;
+  onCloseOperatorRegister?: (params: {
+    sales: Sale[];
+    countedCashBs?: number;
+    countedCashUsd?: number;
+    closingNotes?: string;
+    operatorId?: string;
+  }) => { success: boolean; closedRegister?: OperatorCashRegister; error?: string };
 }
 
 export function DailyReportsView({
   dailySummary,
+  allSales,
   dailyAdjustments,
   selectedDate,
   onSelectDate,
   formatBs,
   formatUsd,
+  isOwner = false,
+  canSell = true,
+  canManageWorkday,
+  canViewOtherReconciliations,
+  activeOperatorName = 'Operador',
   isDayOpen,
+  isCashRegisterOpen = false,
+  hasOperatorClosedRegisterToday = false,
+  currentOperatorRegister = null,
   hasSessionClosedToday = false,
   activeSession,
   sessions,
   onOpenDay,
   onCloseDay,
+  onGetReconciliationPreview,
+  onCloseOperatorRegister,
 }: DailyReportsViewProps) {
+  const allowManageWorkday = canManageWorkday ?? isOwner;
+  const allowViewOthers = canViewOtherReconciliations ?? isOwner;
   const navigate = useNavigate();
   const { success, error: toastError } = useToast();
 
-  const [isDayOpenModalVisible, setIsDayOpenModalVisible] = useState(false);
   const [isDayCloseConfirmVisible, setIsDayCloseConfirmVisible] = useState(false);
   const [closingNotes, setClosingNotes] = useState('');
   const [closedSessionReport, setClosedSessionReport] = useState<WorkDaySession | null>(null);
+  const [reconciliationPreview, setReconciliationPreview] = useState<OperatorCashRegister | null>(null);
+  const [operatorCloseReport, setOperatorCloseReport] = useState<OperatorCashRegister | null>(null);
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const isToday = selectedDate === todayStr;
 
-  const handleConfirmOpenDay = (initialBs: number, initialUsd: number) => {
-    const res = onOpenDay(initialBs, initialUsd);
+  const sessionSalesSource = allSales || dailySummary.sales;
+
+  const operatorRegistersList = useMemo(() => {
+    if (!activeSession?.operatorRegisters) return [];
+    return Object.values(activeSession.operatorRegisters);
+  }, [activeSession]);
+
+  const handleOpenReconciliation = (operatorIdOverride?: string) => {
+    if (!onGetReconciliationPreview) return;
+    const preview = onGetReconciliationPreview(sessionSalesSource, operatorIdOverride);
+    if (!preview) {
+      toastError('No se encontró una caja abierta para realizar el cuadre.');
+      return;
+    }
+    setReconciliationPreview(preview);
+  };
+
+  const handleConfirmReconciliation = (params: {
+    countedCashBs?: number;
+    countedCashUsd?: number;
+    closingNotes?: string;
+    operatorId?: string;
+  }) => {
+    if (!onCloseOperatorRegister) return;
+    const res = onCloseOperatorRegister({
+      sales: sessionSalesSource,
+      countedCashBs: params.countedCashBs,
+      countedCashUsd: params.countedCashUsd,
+      closingNotes: params.closingNotes,
+      operatorId: params.operatorId,
+    });
+    setReconciliationPreview(null);
+    if (res.success && res.closedRegister) {
+      success('Cuadre de caja realizado correctamente.');
+      setOperatorCloseReport(res.closedRegister);
+    } else if (res.error) {
+      toastError(res.error);
+    }
+  };
+
+  const handleOpenDay = () => {
+    const res = onOpenDay(0, 0);
     if (res.success) {
-      success('Jornada iniciada con éxito.');
+      success('Jornada iniciada. Sistema habilitado para ventas y cuadres de caja.');
     } else if (res.error) {
       toastError(res.error);
     }
@@ -200,48 +276,192 @@ export function DailyReportsView({
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {isDayOpen && activeSession
-                  ? `Base de caja: ${formatBs(activeSession.initialCashBs)} (${formatUsd(activeSession.initialCashUsd)})`
+                  ? operatorRegistersList.length > 0
+                    ? `Jornada activa · ${operatorRegistersList.filter((r) => r.status === 'open').length} caja(s) abierta(s) · ${operatorRegistersList.filter((r) => r.status === 'closed').length} cuadrada(s)`
+                    : 'Sistema habilitado para ventas y cuadres de caja. Pendiente iniciar caja en el POS.'
                   : hasSessionClosedToday
                   ? 'La jornada de hoy ya fue cerrada. Podrás iniciar una nueva jornada el día de mañana.'
-                  : 'Inicia el día para habilitar el cuadre de caja de la jornada.'}
+                  : allowManageWorkday
+                  ? 'Inicia el día para habilitar el sistema para las ventas y cuadres de caja.'
+                  : 'Un usuario autorizado debe iniciar el día para habilitar las ventas y cuadres de caja.'}
               </p>
             </div>
           </div>
 
-          <div>
-            {!isDayOpen ? (
-              hasSessionClosedToday ? (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full sm:w-auto px-4 py-2 bg-slate-100 text-slate-500 border border-slate-200 text-xs font-semibold rounded-xl flex items-center justify-center gap-2 cursor-not-allowed"
-                >
-                  <Moon className="w-4 h-4 text-slate-400" />
-                  <span>Cerrada por hoy</span>
-                </button>
+          {allowManageWorkday && (
+            <div>
+              {!isDayOpen ? (
+                hasSessionClosedToday ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full sm:w-auto px-4 py-2 bg-slate-100 text-slate-500 border border-slate-200 text-xs font-semibold rounded-xl flex items-center justify-center gap-2 cursor-not-allowed"
+                  >
+                    <Moon className="w-4 h-4 text-slate-400" />
+                    <span>Cerrada por hoy</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleOpenDay}
+                    className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Sun className="w-4 h-4 text-white" />
+                    <span>Iniciar Día</span>
+                  </button>
+                )
               ) : (
                 <button
                   type="button"
-                  onClick={() => setIsDayOpenModalVisible(true)}
-                  className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
+                  onClick={() => setIsDayCloseConfirmVisible(true)}
+                  className="w-full sm:w-auto px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Sun className="w-4 h-4 text-white" />
-                  <span>Iniciar Día</span>
+                  <Moon className="w-4 h-4 text-white" />
+                  <span>Finalizar Jornada</span>
                 </button>
-              )
-            ) : (
-              <button
-                type="button"
-                onClick={() => setIsDayCloseConfirmVisible(true)}
-                className="w-full sm:w-auto px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Moon className="w-4 h-4 text-white" />
-                <span>Finalizar Jornada</span>
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* 1.5 Cuadre de Caja del Operador */}
+      {isDayOpen && (canSell || !!currentOperatorRegister || (allowViewOthers && operatorRegistersList.length > 0)) && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-2xs space-y-3">
+          {(canSell || !!currentOperatorRegister) && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    isCashRegisterOpen
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : hasOperatorClosedRegisterToday
+                      ? 'bg-slate-100 text-slate-700'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {hasOperatorClosedRegisterToday ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-700" />
+                  ) : (
+                    <Calculator className="w-5 h-5 text-slate-700" />
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Mi Caja · {activeOperatorName}
+                    </h2>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        isCashRegisterOpen
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : hasOperatorClosedRegisterToday
+                          ? 'bg-slate-100 text-slate-700'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {isCashRegisterOpen
+                        ? 'CAJA ABIERTA'
+                        : hasOperatorClosedRegisterToday
+                        ? 'CUADRE REALIZADO'
+                        : 'SIN INICIAR'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {isCashRegisterOpen && currentOperatorRegister
+                      ? `Fondo inicial: ${formatBs(currentOperatorRegister.initialCashBs)} · ${formatUsd(currentOperatorRegister.initialCashUsd)}`
+                      : hasOperatorClosedRegisterToday && currentOperatorRegister
+                      ? `${currentOperatorRegister.totalSalesCount || 0} ventas · Esperado: ${formatBs(currentOperatorRegister.expectedCashBs || 0)} (${formatUsd(currentOperatorRegister.expectedCashUsd || 0)})`
+                      : 'Inicia tu caja desde el POS para facturar y luego realizar tu cuadre aquí.'}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                {isCashRegisterOpen && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenReconciliation()}
+                    className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Calculator className="w-4 h-4 text-white" />
+                    <span>Hacer Cuadre de Caja</span>
+                  </button>
+                )}
+
+                {hasOperatorClosedRegisterToday && currentOperatorRegister && (
+                  <button
+                    type="button"
+                    onClick={() => setOperatorCloseReport(currentOperatorRegister)}
+                    className="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4 text-slate-700" />
+                    <span>Ver Cuadre</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {allowViewOthers && operatorRegistersList.length > 0 && (
+            <div className={`${canSell || !!currentOperatorRegister ? 'pt-2.5 border-t border-slate-100 ' : ''}space-y-2`}>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <UserCheck className="w-3.5 h-3.5 text-slate-500" />
+                <span>Cajas de Operadores (Jornada Actual)</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {operatorRegistersList.map((reg) => (
+                  <div
+                    key={reg.operatorId}
+                    className="py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-800 truncate">
+                          {reg.operatorName}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            reg.status === 'open'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {reg.status === 'open' ? 'Abierta' : 'Cuadrada'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 block mt-0.5">
+                        Inicial: {formatBs(reg.initialCashBs)} ({formatUsd(reg.initialCashUsd)})
+                        {reg.status === 'closed' &&
+                          ` · Ventas: ${reg.totalSalesCount || 0} (${formatBs(reg.totalSalesBs || 0)})`}
+                      </span>
+                    </div>
+
+                    {reg.status === 'open' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReconciliation(reg.operatorId)}
+                        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold rounded-xl transition-colors cursor-pointer shrink-0"
+                      >
+                        Cuadrar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setOperatorCloseReport(reg)}
+                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-semibold rounded-xl transition-colors cursor-pointer shrink-0"
+                      >
+                        Ver Cuadre
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 2. Barra de Control y Acceso a Ventas */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -494,42 +714,59 @@ export function DailyReportsView({
             </h3>
 
             <div className="divide-y divide-slate-100 text-xs">
-              {uniqueClosedSessions.slice(0, 3).map((sess, idx) => (
-                <div key={sess.id || `session-${idx}`} className="py-2.5 flex items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-                      <span className="font-bold text-slate-900">
-                        Jornada {sess.dateString}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-500 block mt-0.5">
-                      {sess.totalSalesCount || 0} ventas • Total: {formatBs(sess.totalSalesBs || 0)}
-                    </span>
-                  </div>
+              {uniqueClosedSessions.slice(0, 3).map((sess, idx) => {
+                const sessRegisters = allowViewOthers && sess.operatorRegisters
+                  ? Object.values(sess.operatorRegisters)
+                  : [];
 
-                  <button
-                    type="button"
-                    onClick={() => setClosedSessionReport(sess)}
-                    className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-semibold text-xs transition-colors cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5 text-slate-600" />
-                    <span>Ver</span>
-                  </button>
-                </div>
-              ))}
+                return (
+                  <div key={sess.id || `session-${idx}`} className="py-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          <span className="font-bold text-slate-900">
+                            Jornada {sess.dateString}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-500 block mt-0.5">
+                          {sess.totalSalesCount || 0} ventas • Total: {formatBs(sess.totalSalesBs || 0)}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setClosedSessionReport(sess)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-semibold text-xs transition-colors cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-slate-600" />
+                        <span>Ver</span>
+                      </button>
+                    </div>
+
+                    {sessRegisters.length > 0 && (
+                      <div className="pl-5 flex flex-wrap gap-1.5">
+                        {sessRegisters.map((reg) => (
+                          <button
+                            key={reg.operatorId}
+                            type="button"
+                            onClick={() => setOperatorCloseReport(reg)}
+                            className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-700 transition-colors cursor-pointer"
+                          >
+                            Cuadre: {reg.operatorName}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         );
       })()}
 
       {/* Modales */}
-      <DayOpenModal
-        isOpen={isDayOpenModalVisible}
-        onClose={() => setIsDayOpenModalVisible(false)}
-        onConfirmOpen={handleConfirmOpenDay}
-        formatBs={formatBs}
-      />
 
       <ConfirmationModal
         isOpen={isDayCloseConfirmVisible}
@@ -544,6 +781,23 @@ export function DailyReportsView({
         isOpen={!!closedSessionReport}
         onClose={() => setClosedSessionReport(null)}
         session={closedSessionReport}
+        formatBs={formatBs}
+        formatUsd={formatUsd}
+      />
+
+      <CashReconciliationModal
+        isOpen={!!reconciliationPreview}
+        onClose={() => setReconciliationPreview(null)}
+        preview={reconciliationPreview}
+        formatBs={formatBs}
+        formatUsd={formatUsd}
+        onConfirmReconciliation={handleConfirmReconciliation}
+      />
+
+      <OperatorCloseReportModal
+        isOpen={!!operatorCloseReport}
+        onClose={() => setOperatorCloseReport(null)}
+        register={operatorCloseReport}
         formatBs={formatBs}
         formatUsd={formatUsd}
       />

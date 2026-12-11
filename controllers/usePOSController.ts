@@ -4,16 +4,23 @@ import { useState, useCallback, useMemo, useEffect } from 'react';
 import { CartItem, PaymentMethod, Sale, SaleItem } from '../models/sale.model';
 import { Product, StockAdjustment } from '../models/product.model';
 import { Currency } from '../models/currency.model';
+import { DEFAULT_APP_SETTINGS, IvaSettings } from '../models/settings.model';
 import { StorageService } from '../services/storage.service';
 import { FirestoreService } from '../services/firestore.service';
 import { AudioService } from '../services/audio.service';
+import { computeCartFiscalTotals, getNextSeniatFiscalNumbers } from '../lib/seniat-fiscal';
 
 interface POSControllerProps {
   storeId: string | null;
   products: Product[];
   onStockDeducted: (updatedProducts: Product[]) => void;
   exchangeRateUsdToBs: number;
+  ivaSettings?: IvaSettings;
+  operatorId?: string | null;
+  operatorName?: string | null;
   activeSessionId?: string;
+  isDayOpen: boolean;
+  isCashRegisterOpen: boolean;
 }
 
 export function usePOSController({
@@ -21,16 +28,22 @@ export function usePOSController({
   products,
   onStockDeducted,
   exchangeRateUsdToBs,
+  ivaSettings,
+  operatorId,
+  operatorName,
   activeSessionId,
+  isDayOpen,
+  isCashRegisterOpen,
 }: POSControllerProps) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [lastCompletedSale, setLastCompletedSale] = useState<Sale | null>(null);
-  const [prevStoreId, setPrevStoreId] = useState<string | null>(storeId);
+  const contextKey = `${storeId || ''}:${operatorId || ''}`;
+  const [prevContextKey, setPrevContextKey] = useState<string>(contextKey);
 
-  // Limpiar carrito si el usuario cambia de comercio activo
-  if (storeId !== prevStoreId) {
-    setPrevStoreId(storeId);
+  // Limpiar carrito si el usuario cambia de comercio o de operador activo
+  if (contextKey !== prevContextKey) {
+    setPrevContextKey(contextKey);
     setCart([]);
     setDiscountPercent(0);
     setLastCompletedSale(null);
@@ -38,6 +51,21 @@ export function usePOSController({
 
   const addToCart = useCallback(
     (product: Product, quantityToAdd: number = 1): { success: boolean; message?: string } => {
+      if (!isDayOpen) {
+        AudioService.playScanWarning();
+        return {
+          success: false,
+          message: 'Las ventas no están habilitadas en este momento.',
+        };
+      }
+      if (!isCashRegisterOpen) {
+        AudioService.playScanWarning();
+        return {
+          success: false,
+          message: 'Debes iniciar caja con los fondos iniciales antes de vender.',
+        };
+      }
+
       const currentProd = products.find((p) => p.id === product.id) || product;
       const canSellWithoutStock = !!currentProd.allowSellWithoutStock;
 
@@ -91,7 +119,7 @@ export function usePOSController({
 
       return { success, message };
     },
-    [products]
+    [products, isDayOpen, isCashRegisterOpen]
   );
 
   const removeFromCart = useCallback((productId: string) => {
@@ -127,21 +155,20 @@ export function usePOSController({
     setDiscountPercent(0);
   }, []);
 
-  const subtotalBs = useMemo(() => {
-    return cart.reduce((acc, item) => {
-      const priceBs = item.product.priceBs || item.product.sellingPrice;
-      return acc + priceBs * item.quantity;
-    }, 0);
-  }, [cart]);
+  const fiscalTotals = useMemo(() => {
+    return computeCartFiscalTotals(cart, discountPercent, ivaSettings);
+  }, [cart, discountPercent, ivaSettings]);
 
-  const discountAmountBs = useMemo(() => {
-    if (discountPercent <= 0) return 0;
-    return Number(((subtotalBs * discountPercent) / 100).toFixed(2));
-  }, [subtotalBs, discountPercent]);
-
-  const totalBs = useMemo(() => {
-    return Math.max(0, subtotalBs - discountAmountBs);
-  }, [subtotalBs, discountAmountBs]);
+  const {
+    subtotalBs,
+    discountAmountBs,
+    exemptAmountBs,
+    taxableBaseBs,
+    taxAmountBs,
+    totalBs,
+    taxBreakdown,
+    itemFiscalMap,
+  } = fiscalTotals;
 
   const totalUsd = useMemo(() => {
     if (exchangeRateUsdToBs <= 0) return 0;
@@ -161,6 +188,7 @@ export function usePOSController({
       customerName?: string;
       customerDoc?: string;
       customerPhone?: string;
+      customerAddress?: string;
       casheaInitialBs?: number;
       casheaInitialUsd?: number;
       casheaInstallments?: number;
@@ -174,6 +202,18 @@ export function usePOSController({
       if (!storeId) {
         return { success: false, error: 'Selecciona un comercio activo antes de cobrar.' };
       }
+      if (!isDayOpen) {
+        return {
+          success: false,
+          error: 'Las ventas no están habilitadas en este momento.',
+        };
+      }
+      if (!isCashRegisterOpen) {
+        return {
+          success: false,
+          error: 'Debes iniciar caja con los fondos iniciales antes de vender.',
+        };
+      }
       if (cart.length === 0) {
         return { success: false, error: 'El carrito está vacío.' };
       }
@@ -186,6 +226,7 @@ export function usePOSController({
         customerName,
         customerDoc,
         customerPhone,
+        customerAddress,
         casheaInitialBs,
         casheaInitialUsd,
         casheaInstallments,
@@ -214,6 +255,7 @@ export function usePOSController({
         const itemPriceUsd = item.product.priceUsd || (exchangeRateUsdToBs > 0 ? Number((itemPriceBs / exchangeRateUsdToBs).toFixed(2)) : 0);
         const itemCostBs = item.product.costBs || item.product.costPrice || 0;
         const itemCostUsd = item.product.costUsd || (exchangeRateUsdToBs > 0 ? Number((itemCostBs / exchangeRateUsdToBs).toFixed(2)) : 0);
+        const itemFiscal = itemFiscalMap[item.product.id];
 
         return {
           productId: item.product.id,
@@ -226,6 +268,11 @@ export function usePOSController({
           totalUsd: itemPriceUsd * item.quantity,
           unitCostBs: itemCostBs,
           unitCostUsd: itemCostUsd,
+          appliesIva: itemFiscal?.appliesIva ?? false,
+          ivaRate: itemFiscal?.ivaRate ?? 0,
+          taxTag: itemFiscal?.taxTag ?? 'E',
+          baseAmountBs: itemFiscal?.baseAmountBs ?? itemPriceBs * item.quantity,
+          taxAmountBs: itemFiscal?.taxAmountBs ?? 0,
           unitPriceBase: itemPriceBs,
           totalBase: itemPriceBs * item.quantity,
           unitCostBase: itemCostBs,
@@ -233,17 +280,27 @@ export function usePOSController({
       });
 
       const now = new Date();
-      const datePart = now.toISOString().slice(0, 10).replace(/-/g, '');
-      const timePart = Math.floor(1000 + Math.random() * 9000);
-      const receiptNumber = `TICK-${datePart}-${timePart}`;
+      const existingSales = StorageService.getSales(storeId);
+      const { invoiceNumber, controlNumber, receiptNumber } = getNextSeniatFiscalNumbers(existingSales);
+      const activeIva = ivaSettings || DEFAULT_APP_SETTINGS.iva;
+      const cleanOperatorId = (operatorId || '').trim().slice(0, 128);
+      const cleanOperator = (operatorName || '').trim().slice(0, 120);
 
       const sale: Sale = {
         id: `sale_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         receiptNumber,
+        invoiceNumber,
+        controlNumber,
         sessionId: activeSessionId,
         items: saleItems,
         subtotalBs,
         discountBs: discountAmountBs,
+        exemptAmountBs,
+        taxableBaseBs,
+        taxAmountBs,
+        taxBreakdown,
+        ivaEnabled: !!activeIva.enabled,
+        pricesIncludeIva: activeIva.pricesIncludeIva ?? true,
         totalBs,
         totalUsd,
         exchangeRateAtSale: exchangeRateUsdToBs,
@@ -260,6 +317,9 @@ export function usePOSController({
         customerName: customerName?.trim() || undefined,
         customerDoc: customerDoc?.trim() || undefined,
         customerPhone: customerPhone?.trim() || undefined,
+        customerAddress: customerAddress?.trim().slice(0, 200) || undefined,
+        operatorId: cleanOperatorId || undefined,
+        operatorName: cleanOperator || undefined,
         casheaInitialBs: casheaInitialBs || undefined,
         casheaInitialUsd: casheaInitialUsd || undefined,
         casheaInstallments: casheaInstallments || undefined,
@@ -287,7 +347,6 @@ export function usePOSController({
         }
       }
 
-      const existingSales = StorageService.getSales(storeId);
       const updatedSales = [sale, ...existingSales];
       StorageService.saveSales(updatedSales, storeId);
 
@@ -349,8 +408,18 @@ export function usePOSController({
       totalUsd,
       subtotalBs,
       discountAmountBs,
+      exemptAmountBs,
+      taxableBaseBs,
+      taxAmountBs,
+      taxBreakdown,
+      itemFiscalMap,
+      ivaSettings,
+      operatorId,
+      operatorName,
       exchangeRateUsdToBs,
       activeSessionId,
+      isDayOpen,
+      isCashRegisterOpen,
       products,
       onStockDeducted,
       clearCart,
@@ -367,6 +436,10 @@ export function usePOSController({
     setDiscountPercent,
     subtotalBs,
     discountAmountBs,
+    exemptAmountBs,
+    taxableBaseBs,
+    taxAmountBs,
+    taxBreakdown,
     totalBs,
     totalUsd,
     subtotalBase: subtotalBs,

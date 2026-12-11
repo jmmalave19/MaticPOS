@@ -71,6 +71,36 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isFirestorePermissionError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code).toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code.includes('permission-denied') ||
+    code.includes('unauthenticated') ||
+    msg.includes('missing or insufficient permissions')
+  );
+}
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code).toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code.includes('unavailable') ||
+    msg.includes('client is offline') ||
+    msg.includes('the client is offline') ||
+    msg.includes('failed to get document') ||
+    msg.includes('connection timeout') ||
+    msg.includes("backend didn't respond") ||
+    msg.includes('network')
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -101,7 +131,7 @@ export function handleFirestoreError(
 export async function testFirestoreConnection(): Promise<boolean> {
   try {
     const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('connection timeout')), 3000)
+      setTimeout(() => reject(new Error('connection timeout')), 4000)
     );
     await Promise.race([
       getDocFromServer(doc(db, 'test', 'connection')),
@@ -109,12 +139,11 @@ export async function testFirestoreConnection(): Promise<boolean> {
     ]);
     return true;
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes('the client is offline') ||
-        error.message.includes('timeout') ||
-        error.message.includes('Backend didn\'t respond'))
-    ) {
+    if (isFirestorePermissionError(error)) {
+      // Server responded (default rules deny test/connection); Firestore is reachable
+      return true;
+    }
+    if (isFirestoreOfflineError(error)) {
       console.warn('Firestore operando en modo offline / caché persistente local');
     }
     return false;

@@ -14,7 +14,13 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { User } from 'firebase/auth';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  isFirestorePermissionError,
+  OperationType,
+} from '../lib/firebase';
 import {
   Store,
   StoreInput,
@@ -320,12 +326,21 @@ export class StoreService {
         },
         (error) => {
           if (onError && error instanceof Error) onError(error);
-          handleFirestoreError(error, OperationType.LIST, colPath);
+          if (isFirestorePermissionError(error)) {
+            handleFirestoreError(error, OperationType.LIST, colPath);
+          } else {
+            console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+          }
         }
       );
     } catch (error) {
       if (onError && error instanceof Error) onError(error);
-      handleFirestoreError(error, OperationType.LIST, colPath);
+      if (isFirestorePermissionError(error)) {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } else {
+        console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+        return () => {};
+      }
     }
   }
 
@@ -356,12 +371,21 @@ export class StoreService {
         },
         (error) => {
           if (onError && error instanceof Error) onError(error);
-          handleFirestoreError(error, OperationType.LIST, colPath);
+          if (isFirestorePermissionError(error)) {
+            handleFirestoreError(error, OperationType.LIST, colPath);
+          } else {
+            console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+          }
         }
       );
     } catch (error) {
       if (onError && error instanceof Error) onError(error);
-      handleFirestoreError(error, OperationType.LIST, colPath);
+      if (isFirestorePermissionError(error)) {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } else {
+        console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+        return () => {};
+      }
     }
   }
 
@@ -397,12 +421,21 @@ export class StoreService {
         },
         (error) => {
           if (onError && error instanceof Error) onError(error);
-          handleFirestoreError(error, OperationType.LIST, colPath);
+          if (isFirestorePermissionError(error)) {
+            handleFirestoreError(error, OperationType.LIST, colPath);
+          } else {
+            console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+          }
         }
       );
     } catch (error) {
       if (onError && error instanceof Error) onError(error);
-      handleFirestoreError(error, OperationType.LIST, colPath);
+      if (isFirestorePermissionError(error)) {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } else {
+        console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+        return () => {};
+      }
     }
   }
 
@@ -622,12 +655,21 @@ export class StoreService {
         },
         (error) => {
           if (onError && error instanceof Error) onError(error);
-          handleFirestoreError(error, OperationType.LIST, colPath);
+          if (isFirestorePermissionError(error)) {
+            handleFirestoreError(error, OperationType.LIST, colPath);
+          } else {
+            console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+          }
         }
       );
     } catch (error) {
       if (onError && error instanceof Error) onError(error);
-      handleFirestoreError(error, OperationType.LIST, colPath);
+      if (isFirestorePermissionError(error)) {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } else {
+        console.warn(`[Firestore offline fallback] ${colPath}:`, error);
+        return () => {};
+      }
     }
   }
 

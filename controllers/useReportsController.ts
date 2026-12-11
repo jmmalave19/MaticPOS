@@ -8,7 +8,12 @@ import { AppSettings } from '../models/settings.model';
 import { StorageService } from '../services/storage.service';
 import { FirestoreService } from '../services/firestore.service';
 
-export function useReportsController(storeId: string | null, settings: AppSettings) {
+export function useReportsController(
+  storeId: string | null,
+  settings: AppSettings,
+  operatorId: string | null = null,
+  canViewOtherReconciliations: boolean = true
+) {
   const [sales, setSales] = useState<Sale[]>(() =>
     storeId ? StorageService.getSales(storeId) : []
   );
@@ -51,11 +56,22 @@ export function useReportsController(storeId: string | null, settings: AppSettin
   }, [storeId]);
 
   const dailySales = useMemo(() => {
-    return sales.filter((s) => {
+    const dateFiltered = sales.filter((s) => {
       const saleDate = s?.timestamp ? s.timestamp.slice(0, 10) : '';
       return saleDate === selectedDate;
     });
-  }, [sales, selectedDate]);
+
+    if (canViewOtherReconciliations || !operatorId) {
+      return dateFiltered;
+    }
+
+    return dateFiltered.filter((s) => {
+      if (s.operatorId) {
+        return s.operatorId === operatorId;
+      }
+      return false;
+    });
+  }, [sales, selectedDate, operatorId, canViewOtherReconciliations]);
 
   const dailyAdjustments = useMemo(() => {
     return adjustments.filter((adj) => {

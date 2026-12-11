@@ -126,12 +126,6 @@ export function TerminalLockView({
             <div className="space-y-2">
               {availableOperators.map((operator) => {
                 const isOwner = operator.role === 'owner';
-                const extraPrivCount = extractSelectablePrivileges(operator.permissions).length;
-                const operatorSubtitle =
-                  extraPrivCount > 0
-                    ? `Ventas e Inventario (+${extraPrivCount} ${extraPrivCount === 1 ? 'privilegio' : 'privilegios'}) • Requiere clave`
-                    : 'Ventas e Inventario • Requiere clave';
-
                 return (
                   <button
                     key={`${operator.role}-${operator.id}`}
@@ -164,13 +158,6 @@ export function TerminalLockView({
                             {isOwner ? 'Propietario' : 'Operador'}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {isOwner
-                            ? operator.requiresPasscode
-                              ? 'Acceso completo • Requiere clave'
-                              : 'Acceso completo'
-                            : operatorSubtitle}
-                        </p>
                       </div>
                     </div>
 
@@ -286,25 +273,7 @@ export function TerminalLockView({
           </form>
         )}
 
-        {/* Acción secundaria para cambiar cuenta Google */}
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-          <span className="text-[11px] text-slate-400">
-            ¿Cambiar de cuenta Google?
-          </span>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            disabled={isSigningOut}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-60 border border-slate-200 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-          >
-            {isSigningOut ? (
-              <Loader2 className="w-3.5 h-3.5 text-slate-700 animate-spin" />
-            ) : (
-              <LogOut className="w-3.5 h-3.5 text-slate-700" />
-            )}
-            <span>{isSigningOut ? 'Cerrando...' : 'Cerrar sesión'}</span>
-          </button>
-        </div>
+
       </div>
     </div>
   );

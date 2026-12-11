@@ -951,7 +951,6 @@ export function AddProductView({
         onScan={(scannedCode) => {
           handleBarcodeChange(scannedCode);
           setIsBarcodeScannerOpen(false);
-          success(`Código escaneado: ${scannedCode}`);
         }}
         title="Escanear Código de Producto"
       />

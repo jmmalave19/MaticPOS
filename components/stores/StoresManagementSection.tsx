@@ -1,16 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
+import { OperatorFormModal } from './OperatorFormModal';
 import {
   OPERATOR_PRIVILEGE_OPTIONS,
-  OperatorPrivilege,
   Store,
   StoreInput,
   StoreMembership,
   StoreOperator,
   StorePermission,
   extractSelectablePrivileges,
-  normalizeOperatorPermissions,
 } from '../../models/auth.model';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { useToast } from '../ui/ToastContext';
@@ -88,20 +87,9 @@ export function StoresManagementSection({
   const [storeAddress, setStoreAddress] = useState('');
   const [isSavingStore, setIsSavingStore] = useState(false);
 
-  // Operator profile create form (name + passcode + privileges, NO email)
-  const [operatorName, setOperatorName] = useState('');
-  const [operatorPasscode, setOperatorPasscode] = useState('');
-  const [operatorPrivileges, setOperatorPrivileges] = useState<OperatorPrivilege[]>([]);
-  const [showNewPasscode, setShowNewPasscode] = useState(false);
-  const [isCreatingOperator, setIsCreatingOperator] = useState(false);
-
-  // Operator profile edit form
-  const [editingOperator, setEditingOperator] = useState<StoreOperator | null>(null);
-  const [editOperatorName, setEditOperatorName] = useState('');
-  const [editOperatorPasscode, setEditOperatorPasscode] = useState('');
-  const [editOperatorPrivileges, setEditOperatorPrivileges] = useState<OperatorPrivilege[]>([]);
-  const [showEditPasscode, setShowEditPasscode] = useState(false);
-  const [isUpdatingOperator, setIsUpdatingOperator] = useState(false);
+  // Operator modal form view state
+  const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
+  const [operatorToEdit, setOperatorToEdit] = useState<StoreOperator | null>(null);
 
   // Optional owner unlock passcode
   const [ownerPasscodeInput, setOwnerPasscodeInput] = useState('');
@@ -171,64 +159,41 @@ export function StoresManagementSection({
     }
   };
 
-  const togglePrivilege = (
-    list: OperatorPrivilege[],
-    key: OperatorPrivilege
-  ): OperatorPrivilege[] =>
-    list.includes(key) ? list.filter((p) => p !== key) : [...list, key];
-
-  const handleCreateOperatorSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeStore) return;
-    setIsCreatingOperator(true);
-    const permissions = normalizeOperatorPermissions(operatorPrivileges);
-    const res = await onCreateOperator(
-      activeStore,
-      operatorName,
-      operatorPasscode,
-      permissions
-    );
-    setIsCreatingOperator(false);
-    if (res.success) {
-      success(`Operador "${operatorName.trim()}" agregado a ${activeStore.name}.`);
-      setOperatorName('');
-      setOperatorPasscode('');
-      setOperatorPrivileges([]);
-      setShowNewPasscode(false);
-    } else if (res.error) {
-      toastError(res.error);
-    }
+  const handleOpenCreateOperator = () => {
+    setOperatorToEdit(null);
+    setIsOperatorModalOpen(true);
   };
 
-  const handleStartEditOperator = (op: StoreOperator) => {
-    setEditingOperator(op);
-    setEditOperatorName(op.name);
-    setEditOperatorPasscode('');
-    setEditOperatorPrivileges(extractSelectablePrivileges(op.permissions));
-    setShowEditPasscode(false);
+  const handleOpenEditOperator = (op: StoreOperator) => {
+    setOperatorToEdit(op);
+    setIsOperatorModalOpen(true);
   };
 
-  const handleSaveOperatorEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeStore || !editingOperator) return;
-    setIsUpdatingOperator(true);
-    const permissions = normalizeOperatorPermissions(editOperatorPrivileges);
-    const res = await onUpdateOperator(
-      activeStore.id,
-      editingOperator.id,
-      editOperatorName,
-      editOperatorPasscode,
-      permissions
-    );
-    setIsUpdatingOperator(false);
-    if (res.success) {
-      success('Perfil del operador actualizado.');
-      setEditingOperator(null);
-      setEditOperatorName('');
-      setEditOperatorPasscode('');
-      setEditOperatorPrivileges([]);
-    } else if (res.error) {
-      toastError(res.error);
+  const handleOperatorFormSubmit = async (
+    name: string,
+    passcode: string,
+    permissions: StorePermission[]
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!activeStore) return { success: false, error: 'Selecciona un comercio activo.' };
+
+    if (operatorToEdit) {
+      const res = await onUpdateOperator(
+        activeStore.id,
+        operatorToEdit.id,
+        name,
+        passcode,
+        permissions
+      );
+      if (res.success) {
+        success('Perfil del operador actualizado correctamente.');
+      }
+      return res;
+    } else {
+      const res = await onCreateOperator(activeStore, name, passcode, permissions);
+      if (res.success) {
+        success(`Operador "${name}" creado en ${activeStore.name}.`);
+      }
+      return res;
     }
   };
 
@@ -575,217 +540,34 @@ export function StoresManagementSection({
             </div>
           )}
 
-          {/* Formulario para crear perfil de operador */}
-          <form onSubmit={handleCreateOperatorSubmit} className="p-3.5 bg-slate-50/70 border border-slate-200 rounded-xl space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-              <input
-                type="text"
-                required
-                maxLength={80}
-                value={operatorName}
-                onChange={(e) => setOperatorName(e.target.value)}
-                placeholder="Nombre del operador"
-                className="sm:col-span-7 px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-800 font-medium text-slate-900"
-              />
-              <div className="relative sm:col-span-5">
-                <input
-                  type={showNewPasscode ? 'text' : 'password'}
-                  required
-                  minLength={4}
-                  maxLength={32}
-                  value={operatorPasscode}
-                  onChange={(e) => setOperatorPasscode(e.target.value)}
-                  placeholder="Clave (mín. 4 car.)"
-                  className="w-full pl-3 pr-9 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-800 font-medium text-slate-900"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPasscode((prev) => !prev)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
-                  aria-label={showNewPasscode ? 'Ocultar clave' : 'Mostrar clave'}
-                >
-                  {showNewPasscode ? (
-                    <EyeOff className="w-3.5 h-3.5 text-slate-500" />
-                  ) : (
-                    <Eye className="w-3.5 h-3.5 text-slate-500" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-bold text-slate-700">
-                Privilegios elegibles (opcionales)
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {OPERATOR_PRIVILEGE_OPTIONS.map((priv) => {
-                  const checked = operatorPrivileges.includes(priv.key);
-                  return (
-                    <label
-                      key={priv.key}
-                      className={`p-2 rounded-lg border flex items-start gap-2 cursor-pointer transition-colors ${
-                        checked
-                          ? 'bg-white border-slate-800'
-                          : 'bg-white/70 border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setOperatorPrivileges((prev) => togglePrivilege(prev, priv.key))
-                        }
-                        className="mt-0.5 w-3.5 h-3.5 accent-slate-900 rounded cursor-pointer shrink-0"
-                      />
-                      <span className="min-w-0">
-                        <span className="text-xs font-semibold text-slate-900 block leading-tight">
-                          {priv.label}
-                        </span>
-                        <span className="text-[10px] text-slate-500 block leading-snug mt-0.5">
-                          {priv.description}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={isCreatingOperator}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                {isCreatingOperator ? (
-                  <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
-                ) : (
-                  <UserPlus className="w-3.5 h-3.5 text-white" />
-                )}
-                <span>Agregar Operador</span>
-              </button>
-            </div>
-          </form>
+          {/* Botón para abrir el formulario modal de nuevo operador */}
+          <div className="flex justify-between items-center pt-1">
+            <span className="text-xs font-semibold text-slate-700">
+              Perfiles registrados ({storeOperators.length})
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenCreateOperator}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-white" />
+              <span>Nuevo Operador</span>
+            </button>
+          </div>
 
           {/* Lista de perfiles de operadores */}
           <div className="space-y-2 pt-1">
             {storeOperators.length === 0 ? (
-              <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-xl text-center text-xs text-slate-500">
-                Aún no hay operadores registrados en este comercio.
+              <div className="p-6 bg-slate-50 border border-slate-200/80 rounded-xl text-center text-xs text-slate-500">
+                Aún no hay operadores registrados en este comercio. Usa el botón «Nuevo Operador» para crear uno.
               </div>
             ) : (
               storeOperators.map((op) => {
-                const isEditing = editingOperator?.id === op.id;
                 const isCurrentSessionOp = activeOperatorId === op.id;
                 const extraPrivileges = extractSelectablePrivileges(op.permissions);
                 const extraLabels = OPERATOR_PRIVILEGE_OPTIONS.filter((opt) =>
                   extraPrivileges.includes(opt.key)
                 ).map((opt) => opt.label);
-
-                if (isEditing) {
-                  return (
-                    <form
-                      key={op.id}
-                      onSubmit={handleSaveOperatorEdit}
-                      className="p-3.5 bg-slate-50 border border-slate-300 rounded-xl space-y-3"
-                    >
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          required
-                          maxLength={80}
-                          value={editOperatorName}
-                          onChange={(e) => setEditOperatorName(e.target.value)}
-                          placeholder="Nombre del operador"
-                          className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-800 font-medium text-slate-900"
-                        />
-                        <div className="relative">
-                          <input
-                            type={showEditPasscode ? 'text' : 'password'}
-                            maxLength={32}
-                            value={editOperatorPasscode}
-                            onChange={(e) => setEditOperatorPasscode(e.target.value)}
-                            placeholder="Nueva clave (opcional)"
-                            className="w-full pl-3 pr-9 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-800 font-medium text-slate-900"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowEditPasscode((prev) => !prev)}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
-                          >
-                            {showEditPasscode ? (
-                              <EyeOff className="w-3.5 h-3.5 text-slate-500" />
-                            ) : (
-                              <Eye className="w-3.5 h-3.5 text-slate-500" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] font-bold text-slate-700">
-                          Privilegios del perfil
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {OPERATOR_PRIVILEGE_OPTIONS.map((priv) => {
-                            const checked = editOperatorPrivileges.includes(priv.key);
-                            return (
-                              <label
-                                key={priv.key}
-                                className={`p-2 rounded-lg border flex items-start gap-2 cursor-pointer transition-colors ${
-                                  checked
-                                    ? 'bg-white border-slate-800'
-                                    : 'bg-white/70 border-slate-200 hover:border-slate-300'
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() =>
-                                    setEditOperatorPrivileges((prev) =>
-                                      togglePrivilege(prev, priv.key)
-                                    )
-                                  }
-                                  className="mt-0.5 w-3.5 h-3.5 accent-slate-900 rounded cursor-pointer shrink-0"
-                                />
-                                <span className="min-w-0">
-                                  <span className="text-xs font-semibold text-slate-900 block leading-tight">
-                                    {priv.label}
-                                  </span>
-                                  <span className="text-[10px] text-slate-500 block leading-snug mt-0.5">
-                                    {priv.description}
-                                  </span>
-                                </span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingOperator(null)}
-                          className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200/70 rounded-lg cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={isUpdatingOperator}
-                          className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-semibold rounded-lg flex items-center gap-1 cursor-pointer"
-                        >
-                          {isUpdatingOperator ? (
-                            <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
-                          ) : (
-                            <Check className="w-3.5 h-3.5 text-white" />
-                          )}
-                          <span>Guardar</span>
-                        </button>
-                      </div>
-                    </form>
-                  );
-                }
 
                 return (
                   <div
@@ -805,15 +587,15 @@ export function StoresManagementSection({
                         <KeyRound className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
                         <span className="leading-snug">
                           {extraLabels.length > 0
-                            ? `POS e Inventario • ${extraLabels.join(' • ')}`
-                            : 'Solo Ventas (POS) y consulta de Inventario'}
+                            ? `Inventario y Reportes • ${extraLabels.join(' • ')}`
+                            : 'Solo consulta de Inventario y Reportes propios'}
                         </span>
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleStartEditOperator(op)}
+                        onClick={() => handleOpenEditOperator(op)}
                         title="Editar operador, clave o privilegios"
                         className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer"
                       >
@@ -837,6 +619,15 @@ export function StoresManagementSection({
           </div>
         </div>
       )}
+
+      {/* Modal / Vista de Formulario de Operador */}
+      <OperatorFormModal
+        isOpen={isOperatorModalOpen}
+        onClose={() => setIsOperatorModalOpen(false)}
+        operatorToEdit={operatorToEdit}
+        onSubmitOperator={handleOperatorFormSubmit}
+        existingOperatorNames={storeOperators.map((o) => o.name)}
+      />
 
       <ConfirmationModal
         isOpen={!!operatorToDelete}

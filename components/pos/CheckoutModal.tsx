@@ -60,6 +60,7 @@ interface CheckoutModalProps {
     customerName?: string;
     customerDoc?: string;
     customerPhone?: string;
+    customerAddress?: string;
     casheaInitialBs?: number;
     casheaInitialUsd?: number;
     casheaInstallments?: number;
@@ -69,7 +70,7 @@ interface CheckoutModalProps {
     creditDownPaymentMethod?: PaymentMethod;
     creditDownPaymentRef?: string;
     notes?: string;
-  }) => void;
+  }) => { success: boolean; error?: string } | void;
 }
 
 const paymentIcons: Record<PaymentMethod, React.ComponentType<{ className?: string }>> = {
@@ -142,6 +143,7 @@ function CheckoutFormContent({
     customerName?: string;
     customerDoc?: string;
     customerPhone?: string;
+    customerAddress?: string;
     casheaInitialBs?: number;
     casheaInitialUsd?: number;
     casheaInstallments?: number;
@@ -151,7 +153,7 @@ function CheckoutFormContent({
     creditDownPaymentMethod?: PaymentMethod;
     creditDownPaymentRef?: string;
     notes?: string;
-  }) => void;
+  }) => { success: boolean; error?: string } | void;
 }) {
   const { error: toastError, success: toastSuccess } = useToast();
 
@@ -470,6 +472,7 @@ function CheckoutFormContent({
         customerName: selectedCustomer.name,
         customerDoc: selectedCustomer.docId,
         customerPhone: selectedCustomer.phone,
+        customerAddress: selectedCustomer.address,
         isCreditSale: true,
         creditDownPaymentBs: hasCreditDownPayment ? creditDownPaymentBs : 0,
         creditDownPaymentUsd: hasCreditDownPayment
@@ -506,6 +509,7 @@ function CheckoutFormContent({
       customerName: selectedCustomer.name,
       customerDoc: selectedCustomer.docId,
       customerPhone: selectedCustomer.phone,
+      customerAddress: selectedCustomer.address,
       casheaInitialBs: paymentMethod === 'cashea' ? casheaInitialBs : undefined,
       casheaInitialUsd: paymentMethod === 'cashea' ? casheaInitialUsd : undefined,
       casheaInstallments: paymentMethod === 'cashea' ? 3 : undefined,

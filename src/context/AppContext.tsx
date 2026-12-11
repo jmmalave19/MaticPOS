@@ -67,6 +67,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Auth & Stores
   const authCtrl = useAuthController();
   const storeCtrl = useStoreController(authCtrl.user, authCtrl.authReady);
+  const offlineAlertedUidRef = useRef<string | null>(null);
+
+  const uid = authCtrl.user?.uid || null;
+  useEffect(() => {
+    if (!authCtrl.authReady || !uid) return;
+    if (offlineAlertedUidRef.current === uid) return;
+
+    let cancelled = false;
+    testFirestoreConnection().then((ok) => {
+      if (!cancelled && !ok) {
+        offlineAlertedUidRef.current = uid;
+        toastError(
+          'Sin conexión con Cloud Firestore. Verifica tu red o confirma que la base de datos Firestore esté creada en tu proyecto de Firebase.'
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authCtrl.authReady, uid, toastError]);
 
   const activeStoreId = storeCtrl.activeStoreId;
 
@@ -81,9 +101,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Controllers scoped by activeStoreId
   const settingsCtrl = useSettingsController(activeStoreId, storeCtrl.canManageSettings);
-  const sessionCtrl = useSessionController(activeStoreId, settingsCtrl.settings);
+  const sessionCtrl = useSessionController(
+    activeStoreId,
+    settingsCtrl.settings,
+    storeCtrl.activeOperatorId,
+    storeCtrl.activeOperatorName || authCtrl.userProfile?.displayName || authCtrl.user?.displayName || null
+  );
   const inventoryCtrl = useInventoryController(activeStoreId);
-  const reportsCtrl = useReportsController(activeStoreId, settingsCtrl.settings);
+  const reportsCtrl = useReportsController(
+    activeStoreId,
+    settingsCtrl.settings,
+    storeCtrl.activeOperatorId,
+    storeCtrl.canViewOtherReconciliations
+  );
   const customerCtrl = useCustomerController(activeStoreId);
 
   const posCtrl = usePOSController({
@@ -94,7 +124,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reportsCtrl.loadSales();
     },
     exchangeRateUsdToBs: settingsCtrl.settings.exchangeRateUsdToBs,
+    ivaSettings: settingsCtrl.settings.iva,
+    operatorId: storeCtrl.activeOperatorId,
+    operatorName:
+      storeCtrl.activeOperatorName ||
+      authCtrl.userProfile?.displayName ||
+      authCtrl.user?.displayName ||
+      null,
     activeSessionId: sessionCtrl.activeSession?.id,
+    isDayOpen: sessionCtrl.isDayOpen,
+    isCashRegisterOpen: sessionCtrl.isCashRegisterOpen,
   });
 
   const getActiveModule = () => {
@@ -130,50 +169,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const activeMod = getActiveModule();
 
     if (activeMod === 'pos') {
+      if (!storeCtrl.canSell) {
+        return;
+      }
       if (found) {
         const res = posCtrl.addToCart(found, 1);
         if (res.success) {
           AudioService.playScanSuccess();
         } else {
-          AudioService.playScanWarning();
           toastError(res.message || 'Sin existencias suficientes');
         }
-      } else {
-        AudioService.playScanWarning();
-        toastError(`Producto con código "${cleanCode}" no encontrado en inventario`);
       }
     } else if (activeMod === 'inventory') {
       if (found) {
         AudioService.playScanSuccess();
-        success(`Producto encontrado: ${found.name}`);
-      } else {
-        AudioService.playScanWarning();
-        info(`No se encontraron productos con código "${cleanCode}"`);
       }
     } else if (activeMod === 'add-product') {
       if (found) {
         setProductToEdit(found);
         setGlobalSearchTerm('');
-        info(`Código "${cleanCode}" pertenece a «${found.name}». Modo edición activado.`);
       } else {
         AudioService.playScanSuccess();
         setProductToEdit(null);
         setBarcodeForNewProduct(cleanCode);
-        info(`Código "${cleanCode}" auto-ingresado para crear nuevo producto.`);
       }
     } else {
+      if (!storeCtrl.canSell) {
+        if (found) {
+          navigate('/inventario');
+          AudioService.playScanSuccess();
+        }
+        return;
+      }
       if (found) {
         navigate('/pos');
         const res = posCtrl.addToCart(found, 1);
         if (res.success) {
           AudioService.playScanSuccess();
         } else {
-          AudioService.playScanWarning();
           toastError(res.message || 'Sin existencias suficientes');
         }
-      } else {
-        AudioService.playScanWarning();
-        toastError(`Producto con código "${cleanCode}" no encontrado en inventario`);
       }
     }
   };
@@ -182,6 +217,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const handleSelectProductFromHeader = (product: Product) => {
     const activeMod = getActiveModule();
     if (activeMod === 'pos') {
+      if (!storeCtrl.canSell) {
+        AudioService.playScanWarning();
+        toastError('No tienes permiso para realizar ventas.');
+        return;
+      }
       const res = posCtrl.addToCart(product, 1);
       if (res.success) {
         AudioService.playBarcodeBeep();
@@ -198,6 +238,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setGlobalSearchTerm('');
       info(`Modo edición activado para «${product.name}».`);
     } else {
+      if (!storeCtrl.canSell) {
+        setGlobalSearchTerm(product.barcode || product.name);
+        navigate('/inventario');
+        return;
+      }
       navigate('/pos');
       const res = posCtrl.addToCart(product, 1);
       if (res.success) {
@@ -221,10 +266,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     navigate('/agregar-producto');
   };
 
-  // Handle restoring stock when a sale is refunded/cancelled in reports (Owner only)
+  // Handle restoring stock when a sale is refunded/cancelled in reports
   const handleCancelSale = (saleId: string) => {
-    if (!storeCtrl.isOwner) {
-      toastError('Solo el propietario puede anular ventas.');
+    if (!storeCtrl.canProcessReturns) {
+      toastError('No tienes permiso para realizar devoluciones o anular ventas.');
       return;
     }
     reportsCtrl.cancelSale(saleId, (itemsToRestore) => {

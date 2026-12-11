@@ -78,8 +78,8 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.passcodeHash is string && data.passcodeHash.size() >= 16 && data.passcodeHash.size() <= 128
         && data.role == 'operator'
-        && data.permissions is list && data.permissions.size() >= 1 && data.permissions.size() <= 7
-        && data.permissions[0] is string && data.permissions.hasOnly(['sales', 'inventory', 'manage_settings', 'manage_products', 'manage_operators', 'view_reports', 'adjust_inventory'])
+        && data.permissions is list && data.permissions.size() >= 1 && data.permissions.size() <= 11
+        && data.permissions[0] is string && data.permissions.hasOnly(['sales', 'inventory', 'manage_settings', 'manage_products', 'manage_operators', 'view_reports', 'adjust_inventory', 'manage_workday', 'modify_invoice', 'process_returns', 'view_other_reconciliations'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -157,18 +157,28 @@ service cloud.firestore {
     function isValidSale(data, saleId) {
       return data.keys().hasAll(['id', 'receiptNumber', 'items', 'totalBs', 'totalUsd', 'paymentMethod', 'timestamp'])
         && data.keys().hasOnly([
-          'id', 'receiptNumber', 'sessionId', 'items', 'subtotalBs', 'discountBs', 'totalBs', 'totalUsd',
+          'id', 'receiptNumber', 'invoiceNumber', 'controlNumber', 'sessionId', 'items',
+          'subtotalBs', 'discountBs', 'exemptAmountBs', 'taxableBaseBs', 'taxAmountBs', 'taxBreakdown',
+          'ivaEnabled', 'pricesIncludeIva', 'totalBs', 'totalUsd',
           'exchangeRateAtSale', 'subtotalBase', 'discountBase', 'totalBase', 'currencyCode',
           'currencySymbol', 'totalInCurrency', 'paymentMethod', 'amountTenderedInCurrency',
-          'changeGivenInCurrency', 'customerId', 'customerName', 'customerDoc', 'customerPhone',
-          'casheaInitialBs', 'casheaInitialUsd', 'casheaInstallments', 'isCreditSale',
+          'changeGivenInCurrency', 'customerId', 'customerName', 'customerDoc', 'customerPhone', 'customerAddress',
+          'operatorId', 'operatorName', 'casheaInitialBs', 'casheaInitialUsd', 'casheaInstallments', 'isCreditSale',
           'creditDownPaymentBs', 'creditDownPaymentUsd', 'creditDownPaymentMethod', 'creditDownPaymentRef',
           'notes', 'timestamp'
         ])
         && data.id is string && data.id == saleId
         && data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 64
+        && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 32))
+        && (!('controlNumber' in data) || (data.controlNumber is string && data.controlNumber.size() >= 1 && data.controlNumber.size() <= 32))
         && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 200 && data.items[0] is map
+        && (!('exemptAmountBs' in data) || (data.exemptAmountBs is number && data.exemptAmountBs >= 0))
+        && (!('taxableBaseBs' in data) || (data.taxableBaseBs is number && data.taxableBaseBs >= 0))
+        && (!('taxAmountBs' in data) || (data.taxAmountBs is number && data.taxAmountBs >= 0))
+        && (!('taxBreakdown' in data) || (data.taxBreakdown is list && data.taxBreakdown.size() <= 10 && (data.taxBreakdown.size() == 0 || data.taxBreakdown[0] is map)))
+        && (!('ivaEnabled' in data) || data.ivaEnabled is bool)
+        && (!('pricesIncludeIva' in data) || data.pricesIncludeIva is bool)
         && data.totalBs is number && data.totalBs >= 0
         && data.totalUsd is number && data.totalUsd >= 0
         && data.paymentMethod in ['efectivo', 'divisa', 'tarjeta', 'pago_movil', 'biopago', 'transferencia', 'cashea', 'credito', 'otro']
@@ -176,6 +186,9 @@ service cloud.firestore {
         && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 150))
         && (!('customerDoc' in data) || (data.customerDoc is string && data.customerDoc.size() <= 40))
         && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40))
+        && (!('customerAddress' in data) || (data.customerAddress is string && data.customerAddress.size() <= 200))
+        && (!('operatorId' in data) || (data.operatorId is string && data.operatorId.size() <= 128))
+        && (!('operatorName' in data) || (data.operatorName is string && data.operatorName.size() <= 120))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && data.timestamp is string && data.timestamp.size() >= 10 && data.timestamp.size() <= 64;
     }
@@ -184,6 +197,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'status', 'dateString', 'openedAt'])
         && data.keys().hasOnly([
           'id', 'status', 'dateString', 'openedAt', 'closedAt', 'initialCashBs', 'initialCashUsd',
+          'cashRegisterOpened', 'cashRegisterOpenedAt', 'cashRegisterOpenedBy', 'operatorRegisters',
           'closingNotes', 'totalSalesCount', 'totalSalesBs', 'totalSalesUsd', 'grossProfitBs',
           'grossProfitUsd', 'commissionBs', 'commissionUsd', 'breakdown', 'expectedCashBs', 'expectedCashUsd'
         ])
@@ -192,6 +206,12 @@ service cloud.firestore {
         && data.dateString is string && data.dateString.size() >= 8 && data.dateString.size() <= 20
         && data.openedAt is string && data.openedAt.size() >= 10 && data.openedAt.size() <= 64
         && (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 64))
+        && (!('initialCashBs' in data) || (data.initialCashBs is number && data.initialCashBs >= 0))
+        && (!('initialCashUsd' in data) || (data.initialCashUsd is number && data.initialCashUsd >= 0))
+        && (!('cashRegisterOpened' in data) || data.cashRegisterOpened is bool)
+        && (!('cashRegisterOpenedAt' in data) || (data.cashRegisterOpenedAt is string && data.cashRegisterOpenedAt.size() <= 64))
+        && (!('cashRegisterOpenedBy' in data) || (data.cashRegisterOpenedBy is string && data.cashRegisterOpenedBy.size() <= 120))
+        && (!('operatorRegisters' in data) || data.operatorRegisters is map)
         && (!('closingNotes' in data) || (data.closingNotes is string && data.closingNotes.size() <= 500));
     }
 
@@ -415,9 +435,10 @@ service cloud.firestore {
           && incoming().id == existing().id
           && incoming().openedAt == existing().openedAt
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'closedAt', 'closingNotes', 'totalSalesCount', 'totalSalesBs',
-            'totalSalesUsd', 'grossProfitBs', 'grossProfitUsd', 'commissionBs',
-            'commissionUsd', 'breakdown', 'expectedCashBs', 'expectedCashUsd'
+            'status', 'closedAt', 'closingNotes', 'initialCashBs', 'initialCashUsd',
+            'cashRegisterOpened', 'cashRegisterOpenedAt', 'cashRegisterOpenedBy', 'operatorRegisters',
+            'totalSalesCount', 'totalSalesBs', 'totalSalesUsd', 'grossProfitBs',
+            'grossProfitUsd', 'commissionBs', 'commissionUsd', 'breakdown', 'expectedCashBs', 'expectedCashUsd'
           ])
           && isStoreMember(storeId);
         allow delete: if false;

@@ -304,12 +304,20 @@ export function useStoreController(user: User | null, authReady: boolean) {
     return normalizeOperatorPermissions(activeMembership?.member.permissions);
   }, [isOwner, effectiveOperatorProfile, activeMembership]);
 
+  const canSell = isOwner || activePermissions.includes('sales');
   const canManageSettings = isOwner || activePermissions.includes('manage_settings');
   const canManageProducts = isOwner || activePermissions.includes('manage_products');
   const canManageOperators = isOwner || activePermissions.includes('manage_operators');
-  const canViewReports = isOwner || activePermissions.includes('view_reports');
+  const canViewReports = true;
   const canAdjustInventory = isOwner || activePermissions.includes('adjust_inventory');
+  const canManageWorkday = isOwner || activePermissions.includes('manage_workday');
+  const canModifyInvoice = isOwner || activePermissions.includes('modify_invoice');
+  const canProcessReturns = isOwner || activePermissions.includes('process_returns');
+  const canViewOtherReconciliations =
+    isOwner || activePermissions.includes('view_other_reconciliations');
 
+  const activeOperatorId =
+    effectiveOperatorProfile?.id || activeMembership?.member.uid || uid || null;
   const activeOperatorName =
     effectiveOperatorProfile?.displayName || activeMembership?.member.displayName || null;
   const activeOperatorEmail =
@@ -686,15 +694,21 @@ export function useStoreController(user: User | null, authReady: boolean) {
     activeMembership,
     activeRole,
     activePermissions,
+    canSell,
     canManageSettings,
     canManageProducts,
     canManageOperators,
     canViewReports,
     canAdjustInventory,
+    canManageWorkday,
+    canModifyInvoice,
+    canProcessReturns,
+    canViewOtherReconciliations,
     isOwner,
     isOperator,
     isOperatorOverride,
     isLocked,
+    activeOperatorId,
     activeOperatorName,
     activeOperatorEmail,
     effectiveOperatorProfile,

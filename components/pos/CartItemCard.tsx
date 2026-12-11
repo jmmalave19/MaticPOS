@@ -14,6 +14,7 @@ interface CartItemCardProps {
   onAddToCart: (product: Product, quantity?: number) => { success: boolean; message?: string };
   onRemoveFromCart: (productId: string) => void;
   onStockError?: (message: string) => void;
+  canModifyInvoice?: boolean;
 }
 
 export function CartItemCard({
@@ -25,6 +26,7 @@ export function CartItemCard({
   onAddToCart,
   onRemoveFromCart,
   onStockError,
+  canModifyInvoice = true,
 }: CartItemCardProps) {
   const itemBs = item.product.priceBs || item.product.sellingPrice;
   const totalItemBs = itemBs * item.quantity;
@@ -65,37 +67,43 @@ export function CartItemCard({
       {/* Controles de cantidad, subtotal y eliminar */}
       <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
         {/* Controles de cantidad */}
-        <div className="flex items-center gap-1 bg-slate-100 border border-slate-200/80 rounded-lg p-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onUpdateQuantity(item.product.id, item.quantity - 1)}
-            className="w-7 h-7 flex items-center justify-center hover:bg-white text-slate-700 rounded transition-colors cursor-pointer"
-            title="Restar 1"
-            aria-label="Restar 1"
-          >
-            <Minus className="w-3.5 h-3.5 text-slate-700" />
-          </button>
+        {canModifyInvoice ? (
+          <div className="flex items-center gap-1 bg-slate-100 border border-slate-200/80 rounded-lg p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onUpdateQuantity(item.product.id, item.quantity - 1)}
+              className="w-7 h-7 flex items-center justify-center hover:bg-white text-slate-700 rounded transition-colors cursor-pointer"
+              title="Restar 1"
+              aria-label="Restar 1"
+            >
+              <Minus className="w-3.5 h-3.5 text-slate-700" />
+            </button>
 
-          <span className="w-8 text-center font-bold text-slate-900 text-xs sm:text-sm">
-            {item.quantity}
+            <span className="w-8 text-center font-bold text-slate-900 text-xs sm:text-sm">
+              {item.quantity}
+            </span>
+
+            <button
+              type="button"
+              disabled={isAtMaxStock}
+              onClick={() => {
+                const res = onAddToCart(item.product, 1);
+                if (!res.success && res.message && onStockError) {
+                  onStockError(res.message);
+                }
+              }}
+              className="w-7 h-7 flex items-center justify-center hover:bg-white disabled:opacity-40 text-slate-700 rounded transition-colors cursor-pointer"
+              title="Sumar 1"
+              aria-label="Sumar 1"
+            >
+              <Plus className="w-3.5 h-3.5 text-slate-700" />
+            </button>
+          </div>
+        ) : (
+          <span className="px-2.5 py-1 bg-slate-100 border border-slate-200/80 rounded-lg text-xs font-bold text-slate-800 shrink-0">
+            Cant: {item.quantity}
           </span>
-
-          <button
-            type="button"
-            disabled={isAtMaxStock}
-            onClick={() => {
-              const res = onAddToCart(item.product, 1);
-              if (!res.success && res.message && onStockError) {
-                onStockError(res.message);
-              }
-            }}
-            className="w-7 h-7 flex items-center justify-center hover:bg-white disabled:opacity-40 text-slate-700 rounded transition-colors cursor-pointer"
-            title="Sumar 1"
-            aria-label="Sumar 1"
-          >
-            <Plus className="w-3.5 h-3.5 text-slate-700" />
-          </button>
-        </div>
+        )}
 
         {/* Subtotal del item */}
         <div className="text-right min-w-[80px] sm:min-w-[95px] shrink-0">
@@ -108,15 +116,17 @@ export function CartItemCard({
         </div>
 
         {/* Eliminar producto */}
-        <button
-          type="button"
-          onClick={() => onRemoveFromCart(item.product.id)}
-          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
-          title="Eliminar de la venta"
-          aria-label="Eliminar producto de la venta"
-        >
-          <Trash2 className="w-4 h-4 text-slate-400 hover:text-rose-600" />
-        </button>
+        {canModifyInvoice && (
+          <button
+            type="button"
+            onClick={() => onRemoveFromCart(item.product.id)}
+            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
+            title="Eliminar de la venta"
+            aria-label="Eliminar producto de la venta"
+          >
+            <Trash2 className="w-4 h-4 text-slate-400 hover:text-rose-600" />
+          </button>
+        )}
       </div>
     </div>
   );

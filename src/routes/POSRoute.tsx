@@ -1,12 +1,11 @@
 import { useNavigate } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
 import { POSView } from '../../components/pos/POSView';
-import { useToast } from '../../components/ui/ToastContext';
 
 export function POSRoute() {
   const navigate = useNavigate();
-  const { success, error: toastError } = useToast();
   const {
+    authCtrl,
     storeCtrl,
     inventoryCtrl,
     posCtrl,
@@ -18,17 +17,19 @@ export function POSRoute() {
     setGlobalSearchTerm,
   } = useAppContext();
 
-  const handleStartDay = () => {
-    if (storeCtrl.canViewReports) {
-      navigate('/reportes');
-      return;
-    }
-    const res = sessionCtrl.openDay(0, 0);
-    if (res.success) {
-      success('Jornada iniciada para registrar ventas.');
-    } else if (res.error) {
-      toastError(res.error);
-    }
+  const operatorName =
+    storeCtrl.activeOperatorName ||
+    authCtrl.userProfile?.displayName ||
+    authCtrl.user?.displayName ||
+    null;
+
+  const handleOpenCashRegister = (initialBs: number, initialUsd: number) => {
+    return sessionCtrl.openCashRegister(
+      initialBs,
+      initialUsd,
+      operatorName || undefined,
+      storeCtrl.activeOperatorId || undefined
+    );
   };
 
   return (
@@ -39,6 +40,7 @@ export function POSRoute() {
       subtotalBs={posCtrl.subtotalBs}
       discountPercent={posCtrl.discountPercent}
       discountAmountBs={posCtrl.discountAmountBs}
+      taxAmountBs={posCtrl.taxAmountBs}
       totalBs={posCtrl.totalBs}
       totalUsd={posCtrl.totalUsd}
       totalItemsCount={posCtrl.totalItemsCount}
@@ -60,14 +62,21 @@ export function POSRoute() {
       onNavigateToInventory={() => navigate('/inventario')}
       onNavigateToAddProduct={() => navigate('/agregar-producto')}
       isDayOpen={sessionCtrl.isDayOpen}
+      isCashRegisterOpen={sessionCtrl.isCashRegisterOpen}
+      hasOperatorClosedRegisterToday={sessionCtrl.hasOperatorClosedRegisterToday}
       hasSessionClosedToday={sessionCtrl.hasSessionClosedToday}
-      onStartDayClick={handleStartDay}
+      activeSession={sessionCtrl.activeSession}
+      currentOperatorRegister={sessionCtrl.currentOperatorRegister}
+      activeStore={storeCtrl.activeStore}
+      operatorName={operatorName}
+      onOpenCashRegister={handleOpenCashRegister}
       exchangeRateUsdToBs={settingsCtrl.settings.exchangeRateUsdToBs}
       customers={customerCtrl.customers}
       onSaveCustomer={customerCtrl.saveCustomer}
       settings={settingsCtrl.settings}
       searchTerm={globalSearchTerm}
       onSearchChange={setGlobalSearchTerm}
+      canModifyInvoice={storeCtrl.canModifyInvoice}
     />
   );
 }

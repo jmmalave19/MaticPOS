@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sale, PaymentMethod, PAYMENT_METHOD_LABELS } from '../../models/sale.model';
+import { Store } from '../../models/auth.model';
 import { SaleDetailModal } from './SaleDetailModal';
 import { ReceiptModal } from '../pos/ReceiptModal';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
@@ -29,6 +30,8 @@ interface DailySalesViewProps {
   formatBs: (amount: number) => string;
   formatUsd: (amount: number) => string;
   onCancelSale: (saleId: string) => void;
+  canCancelSale?: boolean;
+  activeStore?: Store | null;
 }
 
 export function DailySalesView({
@@ -38,6 +41,8 @@ export function DailySalesView({
   formatBs,
   formatUsd,
   onCancelSale,
+  canCancelSale = true,
+  activeStore = null,
 }: DailySalesViewProps) {
   const navigate = useNavigate();
   const { success } = useToast();
@@ -444,14 +449,16 @@ export function DailySalesView({
                         <Printer className="w-4 h-4 text-slate-600" />
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => setSaleToCancelId(sale.id)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
-                        title="Anular venta"
-                      >
-                        <Trash2 className="w-4 h-4 text-slate-400 hover:text-rose-600" />
-                      </button>
+                      {canCancelSale && (
+                        <button
+                          type="button"
+                          onClick={() => setSaleToCancelId(sale.id)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                          title="Anular venta"
+                        >
+                          <Trash2 className="w-4 h-4 text-slate-400 hover:text-rose-600" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -472,10 +479,14 @@ export function DailySalesView({
           setSelectedSaleForDetail(null);
           setSelectedSaleForPrint(s);
         }}
-        onCancelSale={(saleId) => {
-          setSelectedSaleForDetail(null);
-          setSaleToCancelId(saleId);
-        }}
+        onCancelSale={
+          canCancelSale
+            ? (saleId) => {
+                setSelectedSaleForDetail(null);
+                setSaleToCancelId(saleId);
+              }
+            : undefined
+        }
       />
 
       {/* Print receipt modal */}
@@ -483,6 +494,8 @@ export function DailySalesView({
         isOpen={!!selectedSaleForPrint}
         onClose={() => setSelectedSaleForPrint(null)}
         sale={selectedSaleForPrint}
+        store={activeStore}
+        isReprint
         baseCurrencyCode="Bs."
       />
 
